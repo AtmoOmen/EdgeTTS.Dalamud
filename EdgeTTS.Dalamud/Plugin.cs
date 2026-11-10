@@ -19,15 +19,13 @@ public sealed class Plugin : IAsyncDalamudPlugin
     ) =>
         pluginInterface = pi;
 
-    public Task LoadAsync
+    public async Task LoadAsync
     (
         CancellationToken cancellationToken
     )
     {
-        DService.Init(pluginInterface);
-
-        _ = FontManager.Instance().UIFont80;
-
+        await DService.InitAsync(pluginInterface, cancellationToken: cancellationToken);
+        
         Lang.Initialize(Path.Combine(pluginInterface.AssemblyLocation.DirectoryName, "Assets", "Langs"));
 
         Config = pluginInterface.GetPluginConfig() as PluginConfig ?? new();
@@ -44,7 +42,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
 
         var windowManager = WindowManager.Instance();
         windowManager.AddWindow<MainWindow>();
-        windowManager.RegDrawScopes(() => FontManager.Instance().UIFont80.Push());
+        windowManager.RegDrawScopes(() => FontManager.Instance().UIFont.Push());
 
         var commandManager = CommandManager.Instance();
         commandManager.MainCommand = new("/edgetts", new(OnCommand) { HelpMessage = Lang.Get("Command.Main.Help") });
@@ -53,16 +51,14 @@ public sealed class Plugin : IAsyncDalamudPlugin
         pluginInterface.UiBuilder.OpenConfigUi += OpenConfigUi;
 
         IPCAttributeRegistry.RegStaticIPCs(typeof(PluginIPC));
-        return Task.CompletedTask;
     }
 
-    public ValueTask DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         IPCAttributeRegistry.UnregStaticIPCs(typeof(PluginIPC));
         pluginInterface.UiBuilder.OpenConfigUi -= OpenConfigUi;
         Engine.Dispose();
-        DService.Uninit();
-        return ValueTask.CompletedTask;
+        await DService.UninitAsync();
     }
 
     internal static void Save() =>
