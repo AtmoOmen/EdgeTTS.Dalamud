@@ -1,4 +1,5 @@
 using Dalamud.Plugin;
+using System.Net;
 using EdgeTTS.Models;
 using OmenTools.Dalamud;
 using OmenTools.OmenService;
@@ -25,7 +26,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
     )
     {
         await DService.InitAsync(pluginInterface, cancellationToken: cancellationToken);
-        
+
         Lang.Initialize(Path.Combine(pluginInterface.AssemblyLocation.DirectoryName, "Assets", "Langs"));
 
         Config = pluginInterface.GetPluginConfig() as PluginConfig ?? new();
@@ -37,6 +38,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             pluginInterface.AssemblyLocation.DirectoryName,
             str => DLog.Debug(str)
         );
+        ApplyEngineOptions();
 
         Save();
 
@@ -47,6 +49,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         var commandManager = CommandManager.Instance();
         commandManager.MainCommand = new("/edgetts", new(OnCommand) { HelpMessage = Lang.Get("Command.Main.Help") });
         commandManager.AddSubCommand("speak", new(OnSpeakCommand) { HelpMessage = Lang.Get("Command.Speak.Help") });
+        commandManager.AddSubCommand("stop",  new(OnStopCommand) { HelpMessage  = Lang.Get("Command.Stop.Help") });
 
         pluginInterface.UiBuilder.OpenConfigUi += OpenConfigUi;
 
@@ -64,20 +67,47 @@ public sealed class Plugin : IAsyncDalamudPlugin
     internal static void Save() =>
         pluginInterface.SavePluginConfig(Config);
 
+    internal static void ApplyEngineOptions()
+    {
+        Engine.SynthesisTimeout = TimeSpan.FromSeconds(Math.Clamp(Config.SynthesisTimeoutSeconds, 1, 120));
+        Engine.Proxy = Config.UseProxy && TryCreateProxy(Config.ProxyAddress, out var proxy) ?
+                           proxy :
+                           null;
+    }
+
+    internal static bool TryCreateProxy
+    (
+        string         address,
+        out IWebProxy? proxy
+    )
+    {
+        proxy = null;
+
+        if (!Uri.TryCreate(address.Trim(), UriKind.Absolute, out var uri))
+            return false;
+
+        if (!uri.Scheme.Equals("http",    StringComparison.OrdinalIgnoreCase) &&
+            !uri.Scheme.Equals("https",   StringComparison.OrdinalIgnoreCase) &&
+            !uri.Scheme.Equals("socks4",  StringComparison.OrdinalIgnoreCase) &&
+            !uri.Scheme.Equals("socks4a", StringComparison.OrdinalIgnoreCase) &&
+            !uri.Scheme.Equals("socks5",  StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        if (string.IsNullOrWhiteSpace(uri.Host))
+            return false;
+
+        proxy = new WebProxy(uri);
+        return true;
+    }
+
+    internal static void Stop() =>
+        Engine.Stop();
+
     internal static void Speak
     (
         string text
     ) =>
         Speak(text, null, null, null);
-
-    internal static void Speak
-    (
-        string text,
-        int    speed,
-        int    pitch,
-        int    volume
-    ) =>
-        Speak(text, speed, pitch, (int?)volume);
 
     internal static void Speak
     (
@@ -90,11 +120,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         if (string.IsNullOrWhiteSpace(text))
             return;
 
-        var settings = CopySettings(Config.Settings);
-        settings.Speed  = Math.Clamp(speed  ?? settings.Speed,  1, 200);
-        settings.Pitch  = Math.Clamp(pitch  ?? settings.Pitch,  1, 200);
-        settings.Volume = Math.Clamp(volume ?? settings.Volume, 0, 100);
-        Engine.Speak(text, settings);
+        Engine.Speak(text, CreateEffectiveSettings(speed, pitch, volume));
     }
 
     internal static Task SpeakAsync
@@ -103,16 +129,6 @@ public sealed class Plugin : IAsyncDalamudPlugin
         CancellationToken cancellationToken
     ) =>
         SpeakAsync(text, null, null, null, cancellationToken);
-
-    internal static Task SpeakAsync
-    (
-        string            text,
-        int               speed,
-        int               pitch,
-        int               volume,
-        CancellationToken cancellationToken
-    ) =>
-        SpeakAsync(text, speed, pitch, (int?)volume, cancellationToken);
 
     internal static async Task SpeakAsync
     (
@@ -126,11 +142,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         if (string.IsNullOrWhiteSpace(text))
             return;
 
-        var settings = CopySettings(Config.Settings);
-        settings.Speed  = Math.Clamp(speed  ?? settings.Speed,  1, 200);
-        settings.Pitch  = Math.Clamp(pitch  ?? settings.Pitch,  1, 200);
-        settings.Volume = Math.Clamp(volume ?? settings.Volume, 0, 100);
-        await Engine.SpeakAsync(text, settings, cancellationToken).ConfigureAwait(false);
+        await Engine.SpeakAsync(text, CreateEffectiveSettings(speed, pitch, volume), cancellationToken).ConfigureAwait(false);
     }
 
     internal static void Synthesize
@@ -138,15 +150,6 @@ public sealed class Plugin : IAsyncDalamudPlugin
         string text
     ) =>
         Synthesize(text, null, null, null);
-
-    internal static void Synthesize
-    (
-        string text,
-        int    speed,
-        int    pitch,
-        int    volume
-    ) =>
-        Synthesize(text, speed, pitch, (int?)volume);
 
     internal static void Synthesize
     (
@@ -159,11 +162,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         if (string.IsNullOrWhiteSpace(text))
             return;
 
-        var settings = CopySettings(Config.Settings);
-        settings.Speed  = Math.Clamp(speed  ?? settings.Speed,  1, 200);
-        settings.Pitch  = Math.Clamp(pitch  ?? settings.Pitch,  1, 200);
-        settings.Volume = Math.Clamp(volume ?? settings.Volume, 0, 100);
-        Engine.Synthesize(text, settings);
+        Engine.Synthesize(text, CreateEffectiveSettings(speed, pitch, volume));
     }
 
     internal static Task SynthesizeAsync
@@ -172,16 +171,6 @@ public sealed class Plugin : IAsyncDalamudPlugin
         CancellationToken cancellationToken
     ) =>
         SynthesizeAsync(text, null, null, null, cancellationToken);
-
-    internal static Task SynthesizeAsync
-    (
-        string            text,
-        int               speed,
-        int               pitch,
-        int               volume,
-        CancellationToken cancellationToken
-    ) =>
-        SynthesizeAsync(text, speed, pitch, (int?)volume, cancellationToken);
 
     internal static Task SynthesizeAsync
     (
@@ -195,26 +184,22 @@ public sealed class Plugin : IAsyncDalamudPlugin
         if (string.IsNullOrWhiteSpace(text))
             return Task.CompletedTask;
 
-        var settings = CopySettings(Config.Settings);
+        return Engine.SynthesizeAsync(text, CreateEffectiveSettings(speed, pitch, volume), cancellationToken);
+    }
+
+    private static EdgeTTSSettings CreateEffectiveSettings
+    (
+        int? speed,
+        int? pitch,
+        int? volume
+    )
+    {
+        var settings = Config.Settings.Clone();
         settings.Speed  = Math.Clamp(speed  ?? settings.Speed,  1, 200);
         settings.Pitch  = Math.Clamp(pitch  ?? settings.Pitch,  1, 200);
         settings.Volume = Math.Clamp(volume ?? settings.Volume, 0, 100);
-        return Engine.SynthesizeAsync(text, settings, cancellationToken);
+        return settings;
     }
-
-    private static EdgeTTSSettings CopySettings
-    (
-        EdgeTTSSettings source
-    ) =>
-        new()
-        {
-            Voice               = source.Voice,
-            Speed               = source.Speed,
-            Pitch               = source.Pitch,
-            Volume              = source.Volume,
-            DeviceID            = source.DeviceID,
-            PhonemeReplacements = new(source.PhonemeReplacements)
-        };
 
     private static void OpenConfigUi()
     {
@@ -251,4 +236,11 @@ public sealed class Plugin : IAsyncDalamudPlugin
         if (!string.IsNullOrWhiteSpace(args))
             Speak(args);
     }
+
+    private static void OnStopCommand
+    (
+        string command,
+        string args
+    ) =>
+        Stop();
 }

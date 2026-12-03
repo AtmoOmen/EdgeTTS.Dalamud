@@ -1,6 +1,7 @@
 {
     "Command.Main.Help": "Ouvrir les paramètres EdgeTTS",
     "Command.Speak.Help": "<texte> Lire le texte spécifié à voix haute",
+    "Command.Stop.Help": "Arrêter la lecture",
     "Gender.Female": "Femme",
     "Gender.Male": "Homme",
     "Window.AddReplacement": "Ajouter",
@@ -9,11 +10,15 @@
     "Window.DefaultDevice": "Périphérique système par défaut",
     "Window.NoReplacements": "Aucune règle de remplacement",
     "Window.NoVoiceSelected": "Aucune voix sélectionnée",
+    "Window.NetworkAndSynthesis": "Réseau et synthèse",
     "Window.OriginalText": "Texte original",
     "Window.PhonemeReplacements": "Remplacements de phonèmes",
+    "Window.ProxyAddress": "ex. http://127.0.0.1:7897",
+    "Window.ProxyInvalid": "Adresse proxy invalide",
     "Window.Pitch": "Hauteur",
     "Window.ReadTest": "Lire",
     "Window.RefreshVoices": "Actualiser les voix",
+    "Window.RefreshDevices": "Actualiser la liste des périphériques",
     "Window.RefreshVoicesDone": "{count, plural, one {# voix mise à jour.} other {# voix mises à jour.}}",
     "Window.RefreshVoicesFailed": "Échec de la récupération de la liste des voix : {message}.",
     "Window.Remove": "Supprimer",
@@ -21,6 +26,7 @@
     "Window.Reset": "Réinitialiser",
     "Window.SearchVoice": "Rechercher (nom, région, genre)...",
     "Window.Speed": "Vitesse",
+    "Window.SynthesisTimeout": "Délai de synthèse",
     "Window.Stop": "Arrêter",
     "Window.TabDashboard": "Synthèse",
     "Window.TabSettings": "Paramètres",
@@ -30,5 +36,6 @@
     "Window.VoiceOptions": "Paramètres de base",
     "Window.Voices": "Voix",
     "Window.Volume": "Volume",
+    "Window.UseProxy": "Utiliser un proxy",
     "Window.Language": "Langue"
 }

@@ -7,7 +7,7 @@ namespace EdgeTTS.Dalamud.ViewModels;
 /// </summary>
 internal sealed class DashboardViewModel
 {
-    private const string DefaultTestText = "异国的诗人提出疑问。如果欧米茄作为兵器不断地获得力量并且一直战斗下去的话, 它真的能够找到渴求的答案吗?";
+    private const string DEFAULT_TEST_TEXT = "异国的诗人提出疑问。如果欧米茄作为兵器不断地获得力量并且一直战斗下去的话, 它真的能够找到渴求的答案吗?";
 
     private readonly EdgeTTSEngine   engine;
     private readonly EdgeTTSSettings settings;
@@ -34,16 +34,13 @@ internal sealed class DashboardViewModel
     /// <summary>
     ///     测试文本
     /// </summary>
-    public string TestText { get; set; } = DefaultTestText;
+    public string TestText { get; set; } = DEFAULT_TEST_TEXT;
 
     /// <summary>
     ///     当前选中音色
     /// </summary>
     public VoiceInfo? SelectedVoice =>
-        engine.Voices.Values
-              .SelectMany(g => g.Values)
-              .SelectMany(v => v)
-              .FirstOrDefault(v => string.Equals(v.ShortName, settings.Voice, StringComparison.OrdinalIgnoreCase));
+        engine.GetVoice(settings.Voice);
 
     // ── 参数 ref 属性, 指向本地可变副本供 ImGui 滑块直接修改 ──
 
@@ -69,32 +66,27 @@ internal sealed class DashboardViewModel
             Plugin.Speak(TestText);
     }
 
-    /// <summary>
-    ///     将本地副本写回 settings 并持久化 (仅在值变更时)
-    /// </summary>
-    public void Flush()
+    public void Stop() =>
+        Plugin.Stop();
+
+    public void ApplyValues()
     {
-        var dirty = false;
+        settings.Speed  = speed;
+        settings.Pitch  = pitch;
+        settings.Volume = volume;
+    }
 
-        if (speed != settings.Speed)
-        {
-            settings.Speed = speed;
-            dirty          = true;
-        }
+    public void Save() =>
+        save();
 
-        if (pitch != settings.Pitch)
-        {
-            settings.Pitch = pitch;
-            dirty          = true;
-        }
-
-        if (volume != settings.Volume)
-        {
-            settings.Volume = volume;
-            dirty           = true;
-        }
-
-        if (dirty)
-            save();
+    public void Reset
+    (
+        ref int field,
+        int     defaultValue = 100
+    )
+    {
+        field = defaultValue;
+        ApplyValues();
+        Save();
     }
 }

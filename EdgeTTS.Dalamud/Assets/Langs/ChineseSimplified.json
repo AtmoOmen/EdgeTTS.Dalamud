@@ -1,6 +1,7 @@
 {
     "Command.Main.Help": "打开 EdgeTTS 设置",
     "Command.Speak.Help": "<文本> 朗读指定的文本",
+    "Command.Stop.Help": "停止播放",
     "Gender.Female": "女",
     "Gender.Male": "男",
     "Window.AddReplacement": "添加",
@@ -9,11 +10,15 @@
     "Window.DefaultDevice": "系统默认设备",
     "Window.NoReplacements": "暂无替换规则",
     "Window.NoVoiceSelected": "未选择音色",
+    "Window.NetworkAndSynthesis": "网络与合成",
     "Window.OriginalText": "原文",
     "Window.PhonemeReplacements": "同音字替换",
+    "Window.ProxyAddress": "例如 http://127.0.0.1:7897",
+    "Window.ProxyInvalid": "代理地址无效",
     "Window.Pitch": "音高",
     "Window.ReadTest": "朗读",
     "Window.RefreshVoices": "刷新音色",
+    "Window.RefreshDevices": "刷新设备列表",
     "Window.RefreshVoicesDone": "更新了{count}个音色。",
     "Window.RefreshVoicesFailed": "获取音色列表失败：{message}。",
     "Window.Remove": "删除",
@@ -21,6 +26,7 @@
     "Window.Reset": "默认",
     "Window.SearchVoice": "搜索（名称、地区、性别）...",
     "Window.Speed": "语速",
+    "Window.SynthesisTimeout": "合成超时时间",
     "Window.Stop": "停止播放",
     "Window.TabDashboard": "合成",
     "Window.TabSettings": "设置",
@@ -30,5 +36,6 @@
     "Window.VoiceOptions": "基础参数",
     "Window.Voices": "音色",
     "Window.Volume": "音量",
+    "Window.UseProxy": "使用代理",
     "Window.Language": "语言"
 }

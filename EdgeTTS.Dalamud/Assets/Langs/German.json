@@ -1,6 +1,7 @@
 {
     "Command.Main.Help": "EdgeTTS-Einstellungen öffnen",
     "Command.Speak.Help": "<Text> Den angegebenen Text vorlesen",
+    "Command.Stop.Help": "Wiedergabe stoppen",
     "Gender.Female": "Weiblich",
     "Gender.Male": "Männlich",
     "Window.AddReplacement": "Hinzufügen",
@@ -9,11 +10,15 @@
     "Window.DefaultDevice": "Systemstandardgerät",
     "Window.NoReplacements": "Keine Ersetzungsregeln",
     "Window.NoVoiceSelected": "Keine Stimme ausgewählt",
+    "Window.NetworkAndSynthesis": "Netzwerk und Synthese",
     "Window.OriginalText": "Originaltext",
     "Window.PhonemeReplacements": "Phonemersetzungen",
+    "Window.ProxyAddress": "z. B. http://127.0.0.1:7897",
+    "Window.ProxyInvalid": "Ungültige Proxy-Adresse",
     "Window.Pitch": "Tonhöhe",
     "Window.ReadTest": "Vorlesen",
     "Window.RefreshVoices": "Stimmen aktualisieren",
+    "Window.RefreshDevices": "Geräteliste aktualisieren",
     "Window.RefreshVoicesDone": "{count, plural, one {# Stimme aktualisiert.} other {# Stimmen aktualisiert.}}",
     "Window.RefreshVoicesFailed": "Stimmenliste konnte nicht abgerufen werden: {message}.",
     "Window.Remove": "Entfernen",
@@ -21,6 +26,7 @@
     "Window.Reset": "Zurücksetzen",
     "Window.SearchVoice": "Suchen (Name, Region, Geschlecht)...",
     "Window.Speed": "Geschwindigkeit",
+    "Window.SynthesisTimeout": "Synthesezeitlimit",
     "Window.Stop": "Stopp",
     "Window.TabDashboard": "Synthese",
     "Window.TabSettings": "Einstellungen",
@@ -30,5 +36,6 @@
     "Window.VoiceOptions": "Grundparameter",
     "Window.Voices": "Stimmen",
     "Window.Volume": "Lautstärke",
+    "Window.UseProxy": "Proxy verwenden",
     "Window.Language": "Sprache"
 }

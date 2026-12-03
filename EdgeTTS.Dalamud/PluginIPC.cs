@@ -76,6 +76,10 @@ public static class PluginIPC
     ) =>
         Plugin.SynthesizeAsync(text, ToOption(speed), ToOption(pitch), ToOption(volume), cancellationToken);
 
+    [IPCProvider("EdgeTTS.Stop")]
+    public static void Stop() =>
+        Plugin.Stop();
+
     private static int? ToOption
     (
         object? value

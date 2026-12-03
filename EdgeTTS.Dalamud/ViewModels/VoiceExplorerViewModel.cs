@@ -12,8 +12,11 @@ internal sealed class VoiceExplorerViewModel
     Action          save
 )
 {
-    private IReadOnlyList<VoiceInfo>? allVoices;
-    private Task<int>?                refreshTask;
+    private Task<int>? refreshTask;
+
+    private List<(string Locale, List<(string Gender, VoiceInfo[] Voices)> Genders)>? cachedTree;
+    private string                                                                    cachedQuery = string.Empty;
+    private object?                                                                   cachedVoicesSource;
 
     /// <summary>
     ///     搜索查询文本, 由 UI 双向绑定
@@ -30,38 +33,26 @@ internal sealed class VoiceExplorerViewModel
     /// </summary>
     public bool IsRefreshing => refreshTask is { IsCompleted: false };
 
-    /// <summary>
-    ///     扁平化的全部语音列表 (懒加载缓存)
-    /// </summary>
-    public IReadOnlyList<VoiceInfo> AllVoices
-    {
-        get
-        {
-            if (allVoices != null)
-                return allVoices;
-
-            return allVoices = [.. engine.Voices.Values.SelectMany(g => g.Values).SelectMany(v => v)];
-        }
-    }
-
-    /// <summary>
-    ///     当前选中的音色, 若短名称不匹配则返回 null
-    /// </summary>
     public VoiceInfo? SelectedVoice =>
-        AllVoices.FirstOrDefault(v => string.Equals(v.ShortName, settings.Voice, StringComparison.OrdinalIgnoreCase));
+        engine.GetVoice(settings.Voice);
 
     /// <summary>
     ///     按搜索词过滤后的分组树: 地区 → (性别, 语音列表)
     /// </summary>
-    public IEnumerable<(string Locale, IEnumerable<(string Gender, IReadOnlyList<VoiceInfo> Voices)> Genders)> GetFilteredTree()
+    public IReadOnlyList<(string Locale, List<(string Gender, VoiceInfo[] Voices)> Genders)> GetFilteredTree()
     {
-        var query   = SearchQuery.Trim();
+        var query = SearchQuery.Trim();
+
+        if (cachedTree != null && cachedVoicesSource == engine.Voices && string.Equals(cachedQuery, query, StringComparison.Ordinal))
+            return cachedTree;
+
         var noQuery = string.IsNullOrWhiteSpace(query);
+        var tree    = new List<(string Locale, List<(string Gender, VoiceInfo[] Voices)> Genders)>();
 
         foreach (var (locale, genders) in engine.Voices)
         {
             var localeMatches   = !noQuery && locale.Contains(query, StringComparison.OrdinalIgnoreCase);
-            var filteredGenders = new List<(string Gender, IReadOnlyList<VoiceInfo> Voices)>();
+            var filteredGenders = new List<(string Gender, VoiceInfo[] Voices)>();
 
             foreach (var (gender, voices) in genders)
             {
@@ -90,8 +81,13 @@ internal sealed class VoiceExplorerViewModel
             if (filteredGenders.Count == 0)
                 continue;
 
-            yield return (locale, filteredGenders);
+            tree.Add((locale, filteredGenders));
         }
+
+        cachedTree         = tree;
+        cachedQuery        = query;
+        cachedVoicesSource = engine.Voices;
+        return tree;
     }
 
     /// <summary>
@@ -116,7 +112,6 @@ internal sealed class VoiceExplorerViewModel
 
         var finished = refreshTask;
         refreshTask = null;
-        allVoices   = null;
 
         RefreshStatus = finished.IsCompletedSuccessfully ?
                             Lang.Get("Window.RefreshVoicesDone", new Dictionary<string, object> { ["count"] = finished.Result }) :

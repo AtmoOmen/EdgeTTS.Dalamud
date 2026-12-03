@@ -102,7 +102,6 @@ internal sealed class MainWindow : Window
         ImGui.TextUnformatted(Lang.Get("Window.TestText"));
 
         var testText = dashboardVM.TestText;
-        ImGui.SetNextItemWidth(-1f);
 
         if (ImGui.InputTextMultiline
             (
@@ -113,8 +112,13 @@ internal sealed class MainWindow : Window
             ))
             dashboardVM.TestText = testText;
 
-        if (ImGui.Button(Lang.Get("Window.ReadTest"), new(ImGui.GetContentRegionAvail().X, 0f)))
+        if (ImGui.Button(Lang.Get("Window.ReadTest"), new(ImGui.GetContentRegionAvail().X * 0.5f, 0f)))
             dashboardVM.SpeakTest();
+
+        ImGui.SameLine();
+
+        if (ImGui.Button(Lang.Get("Window.Stop"), new(ImGui.GetContentRegionAvail().X, 0f)))
+            dashboardVM.Stop();
     }
 
     private void DrawVoiceExplorer()
@@ -244,12 +248,10 @@ internal sealed class MainWindow : Window
             var key   = settingsVM.ReplacementKey;
             var value = settingsVM.ReplacementValue;
 
-            ImGui.SetNextItemWidth(100f * GlobalUIScale);
             ImGui.InputTextWithHint("##ReplacementKeyInput", Lang.Get("Window.OriginalText"), ref key, 256);
             settingsVM.ReplacementKey = key;
 
             ImGui.SameLine();
-            ImGui.SetNextItemWidth(100f * GlobalUIScale);
             ImGui.InputTextWithHint("##ReplacementValueInput", Lang.Get("Window.ReplacementText"), ref value, 256);
             settingsVM.ReplacementValue = value;
 
@@ -264,33 +266,72 @@ internal sealed class MainWindow : Window
         // ── 音频设备 ──
         ImGui.TextUnformatted(Lang.Get("Window.AudioDevice"));
         ImGui.Separator();
-        ImGui.SetNextItemWidth(-1f);
 
-        var currentDeviceName = settingsVM.GetDeviceDisplayName(settingsVM.SelectedDeviceId);
+        var currentDeviceName = settingsVM.GetDeviceDisplayName(settingsVM.SelectedDeviceID);
+
+        var refreshWidth = ImGui.GetFrameHeight();
+        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - refreshWidth - ImGui.GetStyle().ItemSpacing.X);
 
         using (var combo = ImRaii.Combo("##AudioDeviceCombo", currentDeviceName))
         {
             if (combo)
             {
-                // 默认设备选项
-                if (ImGui.Selectable(Lang.Get("Window.DefaultDevice"), settingsVM.SelectedDeviceId == -1))
+                if (ImGui.Selectable(Lang.Get("Window.DefaultDevice"), settingsVM.SelectedDeviceID == -1))
                     settingsVM.SelectDevice(-1);
 
                 foreach (var (id, device) in settingsVM.Devices)
                 {
                     var label = $"{id + 1}. {device.Name}";
 
-                    if (ImGui.Selectable(label, id == settingsVM.SelectedDeviceId))
+                    if (ImGui.Selectable(label, id == settingsVM.SelectedDeviceID))
                         settingsVM.SelectDevice(id);
                 }
             }
         }
 
+        ImGui.SameLine();
+
+        if (ImGui.Button($"{FontAwesomeIcon.SyncAlt.ToIconString()}###RefreshDevices", new(refreshWidth, 0f)))
+            settingsVM.RefreshDevices();
+
+        ImGuiOm.TooltipHover(Lang.Get("Window.RefreshDevices"));
+
+        ImGui.NewLine();
+
+        ImGui.TextUnformatted(Lang.Get("Window.NetworkAndSynthesis"));
+        ImGui.Separator();
+
+        var timeout = settingsVM.SynthesisTimeoutSeconds;
+        
+        if (ImGui.SliderInt($"{Lang.Get("Window.SynthesisTimeout")}###SynthesisTimeout", ref timeout, 1, 60, "%d秒"))
+            settingsVM.SynthesisTimeoutSeconds = timeout;
+
+        if (ImGui.IsItemDeactivatedAfterEdit())
+            settingsVM.Save();
+
+        var useProxy = settingsVM.UseProxy;
+
+        if (ImGui.Checkbox(Lang.Get("Window.UseProxy"), ref useProxy))
+            settingsVM.UseProxy = useProxy;
+
+        var proxyAddress = settingsVM.ProxyAddress;
+
+        using (ImRaii.Disabled(!settingsVM.UseProxy))
+        {
+            if (ImGui.InputTextWithHint("##ProxyAddressInput", Lang.Get("Window.ProxyAddress"), ref proxyAddress, 256))
+                settingsVM.ProxyAddress = proxyAddress;
+        }
+
+        if (ImGui.IsItemDeactivatedAfterEdit())
+            settingsVM.Save();
+
+        if (!settingsVM.IsProxyAddressValid)
+            ImGui.TextColored(KnownColor.IndianRed.ToUInt(), Lang.Get("Window.ProxyInvalid"));
+
         ImGui.NewLine();
 
         ImGui.TextUnformatted(Lang.Get("Window.Language"));
         ImGui.Separator();
-        ImGui.SetNextItemWidth(-1f);
 
         using (var langCombo = ImRaii.Combo("##LanguageCombo", LocalizationManager.Instance().AvailableLanguages.GetValueOrDefault(Plugin.Config.Language)))
         {
@@ -317,9 +358,16 @@ internal sealed class MainWindow : Window
         int     max
     )
     {
-        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - ImGui.CalcTextSize(label).X - ImGui.GetFrameHeight());
-
         if (ImGui.SliderInt($"{label}###{id}", ref value, min, max))
-            dashboardVM.Flush();
+            dashboardVM.ApplyValues();
+
+        if (ImGui.IsItemDeactivatedAfterEdit())
+            dashboardVM.Save();
+
+        if (ImGui.IsItemClicked(ImGuiMouseButton.Right))
+            dashboardVM.Reset(ref value);
+
+        if (ImGui.IsItemHovered())
+            ImGuiOm.TooltipHover(Lang.Get("Window.Reset"));
     }
 }

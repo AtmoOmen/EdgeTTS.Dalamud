@@ -1,6 +1,7 @@
 {
     "Command.Main.Help": "Open EdgeTTS Settings",
     "Command.Speak.Help": "<text> Read the specified text aloud",
+    "Command.Stop.Help": "Stop playback",
     "Gender.Female": "Female",
     "Gender.Male": "Male",
     "Window.AddReplacement": "Add",
@@ -9,11 +10,15 @@
     "Window.DefaultDevice": "System Default Device",
     "Window.NoReplacements": "No replacement rules",
     "Window.NoVoiceSelected": "No voice selected",
+    "Window.NetworkAndSynthesis": "Network and Synthesis",
     "Window.OriginalText": "Original Text",
     "Window.PhonemeReplacements": "Phoneme Replacements",
+    "Window.ProxyAddress": "e.g. http://127.0.0.1:7897",
+    "Window.ProxyInvalid": "Invalid proxy address",
     "Window.Pitch": "Pitch",
     "Window.ReadTest": "Read",
     "Window.RefreshVoices": "Refresh Voices",
+    "Window.RefreshDevices": "Refresh device list",
     "Window.RefreshVoicesDone": "{count, plural, one {Updated # voice.} other {Updated # voices.}}",
     "Window.RefreshVoicesFailed": "Failed to fetch voice list: {message}.",
     "Window.Remove": "Remove",
@@ -21,6 +26,7 @@
     "Window.Reset": "Reset",
     "Window.SearchVoice": "Search (name, region, gender)...",
     "Window.Speed": "Speed",
+    "Window.SynthesisTimeout": "Synthesis Timeout",
     "Window.Stop": "Stop",
     "Window.TabDashboard": "Synthesis",
     "Window.TabSettings": "Settings",
@@ -30,5 +36,6 @@
     "Window.VoiceOptions": "Basic Parameters",
     "Window.Voices": "Voices",
     "Window.Volume": "Volume",
+    "Window.UseProxy": "Use Proxy",
     "Window.Language": "Language"
 }

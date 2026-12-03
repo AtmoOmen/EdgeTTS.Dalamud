@@ -67,34 +67,68 @@ internal sealed class SettingsViewModel
     /// <summary>
     ///     当前选中的设备 ID
     /// </summary>
-    public int SelectedDeviceId => settings.DeviceID;
+    public int SelectedDeviceID => settings.DeviceID;
 
-    /// <summary>
-    ///     切换到指定设备
-    /// </summary>
     public void SelectDevice
     (
-        int deviceId
+        int deviceID
     )
     {
-        if (settings.DeviceID == deviceId)
+        if (settings.DeviceID == deviceID)
             return;
 
-        settings.DeviceID = deviceId;
+        settings.DeviceID = deviceID;
         save();
     }
 
-    /// <summary>
-    ///     获取设备的显示名称
-    /// </summary>
     public string GetDeviceDisplayName
     (
-        int deviceId
+        int deviceID
     ) =>
-        engine.AudioDevices.TryGetValue(deviceId, out var device) ?
-            $"{deviceId + 1}. {device.Name}" :
+        engine.AudioDevices.TryGetValue(deviceID, out var device) ?
+            $"{deviceID + 1}. {device.Name}" :
             Lang.Get("Window.DefaultDevice");
-    
+
+    public void RefreshDevices() =>
+        engine.ReloadAudioDevicesData();
+
+    public int SynthesisTimeoutSeconds
+    {
+        get => Plugin.Config.SynthesisTimeoutSeconds;
+        set
+        {
+            Plugin.Config.SynthesisTimeoutSeconds = value;
+            Plugin.ApplyEngineOptions();
+        }
+    }
+
+    public bool UseProxy
+    {
+        get => Plugin.Config.UseProxy;
+        set
+        {
+            Plugin.Config.UseProxy = value;
+            Plugin.ApplyEngineOptions();
+            save();
+        }
+    }
+
+    public string ProxyAddress
+    {
+        get => Plugin.Config.ProxyAddress;
+        set
+        {
+            Plugin.Config.ProxyAddress = value;
+            Plugin.ApplyEngineOptions();
+        }
+    }
+
+    public bool IsProxyAddressValid =>
+        !UseProxy || string.IsNullOrWhiteSpace(ProxyAddress) || Plugin.TryCreateProxy(ProxyAddress, out _);
+
+    public void Save() =>
+        save();
+
     public void SelectLanguage
     (
         Language lang

@@ -12,5 +12,11 @@ public sealed class PluginConfig : IPluginConfiguration
 
     public EdgeTTSSettings Settings { get; set; } = new();
 
+    public int SynthesisTimeoutSeconds { get; set; } = 10;
+
+    public bool UseProxy { get; set; }
+
+    public string ProxyAddress { get; set; } = string.Empty;
+
     public Language Language { get; set; } = GameState.ClientLanguage;
 }

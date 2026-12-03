@@ -1,6 +1,7 @@
 {
     "Command.Main.Help": "EdgeTTS 設定を開く",
     "Command.Speak.Help": "<テキスト> 指定したテキストを読み上げる",
+    "Command.Stop.Help": "再生を停止",
     "Gender.Female": "女性",
     "Gender.Male": "男性",
     "Window.AddReplacement": "追加",
@@ -9,11 +10,15 @@
     "Window.DefaultDevice": "システムデフォルトデバイス",
     "Window.NoReplacements": "置換ルールがありません",
     "Window.NoVoiceSelected": "声が選択されていません",
+    "Window.NetworkAndSynthesis": "ネットワークと合成",
     "Window.OriginalText": "原文",
     "Window.PhonemeReplacements": "同音字置換",
+    "Window.ProxyAddress": "例: http://127.0.0.1:7897",
+    "Window.ProxyInvalid": "プロキシアドレスが無効です",
     "Window.Pitch": "ピッチ",
     "Window.ReadTest": "読み上げ",
     "Window.RefreshVoices": "声を更新",
+    "Window.RefreshDevices": "デバイス一覧を更新",
     "Window.RefreshVoicesDone": "{count} 件の声を更新しました。",
     "Window.RefreshVoicesFailed": "声のリストを取得できませんでした：{message}。",
     "Window.Remove": "削除",
@@ -21,6 +26,7 @@
     "Window.Reset": "リセット",
     "Window.SearchVoice": "検索（名前、地域、性別）...",
     "Window.Speed": "速度",
+    "Window.SynthesisTimeout": "合成タイムアウト",
     "Window.Stop": "停止",
     "Window.TabDashboard": "合成",
     "Window.TabSettings": "設定",
@@ -30,5 +36,6 @@
     "Window.VoiceOptions": "基本パラメータ",
     "Window.Voices": "声",
     "Window.Volume": "音量",
+    "Window.UseProxy": "プロキシを使用",
     "Window.Language": "言語"
 }

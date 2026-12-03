@@ -1,6 +1,7 @@
 {
     "Command.Main.Help": "EdgeTTS 설정 열기",
     "Command.Speak.Help": "<텍스트> 지정된 텍스트 읽기",
+    "Command.Stop.Help": "재생 중지",
     "Gender.Female": "여성",
     "Gender.Male": "남성",
     "Window.AddReplacement": "추가",
@@ -9,11 +10,15 @@
     "Window.DefaultDevice": "시스템 기본 장치",
     "Window.NoReplacements": "대체 규칙이 없습니다",
     "Window.NoVoiceSelected": "음성이 선택되지 않았습니다",
+    "Window.NetworkAndSynthesis": "네트워크 및 합성",
     "Window.OriginalText": "원문",
     "Window.PhonemeReplacements": "동음이자 대체",
+    "Window.ProxyAddress": "예: http://127.0.0.1:7897",
+    "Window.ProxyInvalid": "프록시 주소가 올바르지 않습니다",
     "Window.Pitch": "피치",
     "Window.ReadTest": "읽기",
     "Window.RefreshVoices": "음성 새로고침",
+    "Window.RefreshDevices": "장치 목록 새로고침",
     "Window.RefreshVoicesDone": "{count}개의 음성을 업데이트했습니다.",
     "Window.RefreshVoicesFailed": "음성 목록을 가져오지 못했습니다: {message}.",
     "Window.Remove": "삭제",
@@ -21,6 +26,7 @@
     "Window.Reset": "초기화",
     "Window.SearchVoice": "검색 (이름, 지역, 성별)...",
     "Window.Speed": "속도",
+    "Window.SynthesisTimeout": "합성 시간 제한",
     "Window.Stop": "재생 중지",
     "Window.TabDashboard": "합성",
     "Window.TabSettings": "설정",
@@ -30,5 +36,6 @@
     "Window.VoiceOptions": "기본 매개변수",
     "Window.Voices": "음성",
     "Window.Volume": "볼륨",
+    "Window.UseProxy": "프록시 사용",
     "Window.Language": "언어"
 }
