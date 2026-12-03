@@ -35,7 +35,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         (
             Path.Combine(pluginInterface.GetPluginConfigDirectory(), "Cache"),
             pluginInterface.AssemblyLocation.DirectoryName,
-            DLog.Debug
+            str => DLog.Debug(str)
         );
 
         Save();
