@@ -1,5 +1,6 @@
 using Dalamud.Plugin;
 using System.Net;
+using System.Text.Json;
 using EdgeTTS.Models;
 using OmenTools.Dalamud;
 using OmenTools.OmenService;
@@ -29,7 +30,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
 
         Lang.Initialize(Path.Combine(pluginInterface.AssemblyLocation.DirectoryName, "Assets", "Langs"));
 
-        Config = pluginInterface.GetPluginConfig() as PluginConfig ?? new();
+        Config = await LoadConfigAsync(cancellationToken);
         LocalizationManager.Instance().LoadLanguage(Config.Language);
 
         Engine = new
@@ -64,8 +65,33 @@ public sealed class Plugin : IAsyncDalamudPlugin
         await DService.UninitAsync();
     }
 
-    internal static void Save() =>
-        pluginInterface.SavePluginConfig(Config);
+    internal static void Save()
+    {
+        var json = JsonSerializer.Serialize(Config, JsonSerializerOptions.GetSharedIndented());
+        SecureSaveHelper.Instance().WriteAllText(pluginInterface.ConfigFile.FullName, json);
+    }
+
+    private static async Task<PluginConfig> LoadConfigAsync
+    (
+        CancellationToken cancellationToken
+    )
+    {
+        var configPath = pluginInterface.ConfigFile.FullName;
+
+        if (!File.Exists(configPath))
+            return new();
+
+        try
+        {
+            var json = await File.ReadAllTextAsync(configPath, cancellationToken).ConfigureAwait(false);
+            return JsonSerializer.Deserialize<PluginConfig>(json, JsonSerializerOptions.GetShared()) ?? new();
+        }
+        catch (Exception ex)
+        {
+            DLog.Error("加载配置文件失败", ex);
+            return new();
+        }
+    }
 
     internal static void ApplyEngineOptions()
     {
@@ -179,13 +205,10 @@ public sealed class Plugin : IAsyncDalamudPlugin
         int?              pitch,
         int?              volume,
         CancellationToken cancellationToken
-    )
-    {
-        if (string.IsNullOrWhiteSpace(text))
-            return Task.CompletedTask;
-
-        return Engine.SynthesizeAsync(text, CreateEffectiveSettings(speed, pitch, volume), cancellationToken);
-    }
+    ) =>
+        string.IsNullOrWhiteSpace(text) ?
+            Task.CompletedTask :
+            Engine.SynthesizeAsync(text, CreateEffectiveSettings(speed, pitch, volume), cancellationToken);
 
     private static EdgeTTSSettings CreateEffectiveSettings
     (

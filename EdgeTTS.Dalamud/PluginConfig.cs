@@ -1,12 +1,10 @@
-using Dalamud.Configuration;
 using EdgeTTS.Models;
 using Lumina.Data;
 using OmenTools.OmenService;
 
 namespace EdgeTTS.Dalamud;
 
-[Serializable]
-public sealed class PluginConfig : IPluginConfiguration
+public sealed class PluginConfig
 {
     public int Version { get; set; } = 2;
 

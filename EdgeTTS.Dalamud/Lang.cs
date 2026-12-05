@@ -34,7 +34,7 @@ internal static class Lang
                     return $"{language}.json";
                 },
                 Source           = new FileLocalizationSource(directory),
-                Parser           = new JsonDictionaryLocalizationParser(),
+                Parser           = new JSONDictionaryLocalizationParser(),
                 FallbackResolver = static _ => [],
                 LoggerTag        = "EdgeTTS.Dalamud"
             },
