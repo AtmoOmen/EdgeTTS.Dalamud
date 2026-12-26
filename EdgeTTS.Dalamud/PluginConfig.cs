@@ -1,6 +1,5 @@
 using EdgeTTS.Models;
 using Lumina.Data;
-using OmenTools.OmenService;
 
 namespace EdgeTTS.Dalamud;
 
@@ -16,5 +15,5 @@ public sealed class PluginConfig
 
     public string ProxyAddress { get; set; } = string.Empty;
 
-    public Language Language { get; set; } = GameState.ClientLanguage;
+    public Language Language { get; set; } = Language.ChineseSimplified;
 }

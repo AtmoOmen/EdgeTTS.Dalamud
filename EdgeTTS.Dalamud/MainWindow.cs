@@ -1,7 +1,9 @@
 using System.Numerics;
+using Dalamud.Bindings.ImGui;
+using Dalamud.Interface.Utility;
+using Dalamud.Interface.Utility.Raii;
 using Dalamud.Interface.Windowing;
 using EdgeTTS.Dalamud.ViewModels;
-using OmenTools.OmenService;
 
 namespace EdgeTTS.Dalamud;
 
@@ -47,12 +49,10 @@ internal sealed class MainWindow : Window
                 DrawVoiceExplorer();
         }
 
-        using (var tab = ImRaii.TabItem($"  {FontAwesomeIcon.Cog.ToIconString()}  "))
+        using (var tab = ImRaii.TabItem(Lang.Get("Window.TabSettings")))
         {
             if (tab)
                 DrawSettings();
-            else
-                ImGuiOm.TooltipHover(Lang.Get("Window.TabSettings"));
         }
     }
 
@@ -70,7 +70,7 @@ internal sealed class MainWindow : Window
         ImGui.TextUnformatted($"{Lang.Get("Window.CurrentVoice")}: ");
 
         ImGui.SameLine();
-        ImGui.TextColored(KnownColor.LightSkyBlue.ToUInt(), VoiceDisplayName.Get(voice));
+        ImGui.TextColored(VoiceNameColor, VoiceDisplayName.Get(voice));
 
         ImGui.SameLine();
         ImGui.TextDisabled($"({voice.LocaleInfo.DisplayName} / {Lang.Get($"Gender.{voice.Gender}")})");
@@ -108,7 +108,7 @@ internal sealed class MainWindow : Window
                 "##EdgeTTSTestTextInput",
                 ref testText,
                 2048,
-                new Vector2(-1f, 100f) * GlobalUIScale
+                new Vector2(-1f, 100f) * ImGuiHelpers.GlobalScale
             ))
             dashboardVM.TestText = testText;
 
@@ -131,7 +131,7 @@ internal sealed class MainWindow : Window
         var buttonWidth = ImGui.CalcTextSize(buttonLabel).X + (ImGui.GetStyle().FramePadding.X * 2f);
         var searchWidth = ImGui.GetContentRegionAvail().X   - buttonWidth - ImGui.GetStyle().ItemSpacing.X;
 
-        ImGui.SetNextItemWidth(MathF.Max(searchWidth, 120f * GlobalUIScale));
+        ImGui.SetNextItemWidth(MathF.Max(searchWidth, 120f * ImGuiHelpers.GlobalScale));
 
         if (ImGui.InputTextWithHint("##VoiceSearchInput", Lang.Get("Window.SearchVoice"), ref search, 256))
             voiceVM.SearchQuery = search;
@@ -221,7 +221,7 @@ internal sealed class MainWindow : Window
                 (
                     "##Actions",
                     ImGuiTableColumnFlags.WidthFixed,
-                    ImGui.CalcTextSize(Lang.Get("Window.Remove")).X + (20f * GlobalUIScale)
+                    ImGui.CalcTextSize(Lang.Get("Window.Remove")).X + (20f * ImGuiHelpers.GlobalScale)
                 );
 
                 ImGui.TableHeadersRow();
@@ -269,8 +269,9 @@ internal sealed class MainWindow : Window
 
         var currentDeviceName = settingsVM.GetDeviceDisplayName(settingsVM.SelectedDeviceID);
 
-        var refreshWidth = ImGui.GetFrameHeight();
-        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - refreshWidth - ImGui.GetStyle().ItemSpacing.X);
+        var refreshLabel = Lang.Get("Window.RefreshDevices");
+        var refreshWidth = ImGui.CalcTextSize(refreshLabel).X + (ImGui.GetStyle().FramePadding.X * 2f);
+        ImGui.SetNextItemWidth(MathF.Max(ImGui.GetContentRegionAvail().X - refreshWidth - ImGui.GetStyle().ItemSpacing.X, 120f * ImGuiHelpers.GlobalScale));
 
         using (var combo = ImRaii.Combo("##AudioDeviceCombo", currentDeviceName))
         {
@@ -291,20 +292,18 @@ internal sealed class MainWindow : Window
 
         ImGui.SameLine();
 
-        if (ImGui.Button($"{FontAwesomeIcon.SyncAlt.ToIconString()}###RefreshDevices", new(refreshWidth, 0f)))
+        if (ImGui.Button($"{refreshLabel}###RefreshDevices"))
             settingsVM.RefreshDevices();
-
-        ImGuiOm.TooltipHover(Lang.Get("Window.RefreshDevices"));
 
         ImGui.NewLine();
 
         ImGui.TextUnformatted(Lang.Get("Window.NetworkAndSynthesis"));
         ImGui.Separator();
 
-        var timeout = settingsVM.SynthesisTimeoutSeconds;
-        
+        var timeout = SettingsViewModel.SynthesisTimeoutSeconds;
+
         if (ImGui.SliderInt($"{Lang.Get("Window.SynthesisTimeout")}###SynthesisTimeout", ref timeout, 1, 60, "%d秒"))
-            settingsVM.SynthesisTimeoutSeconds = timeout;
+            SettingsViewModel.SynthesisTimeoutSeconds = timeout;
 
         if (ImGui.IsItemDeactivatedAfterEdit())
             settingsVM.Save();
@@ -314,30 +313,30 @@ internal sealed class MainWindow : Window
         if (ImGui.Checkbox(Lang.Get("Window.UseProxy"), ref useProxy))
             settingsVM.UseProxy = useProxy;
 
-        var proxyAddress = settingsVM.ProxyAddress;
+        var proxyAddress = SettingsViewModel.ProxyAddress;
 
         using (ImRaii.Disabled(!settingsVM.UseProxy))
         {
             if (ImGui.InputTextWithHint("##ProxyAddressInput", Lang.Get("Window.ProxyAddress"), ref proxyAddress, 256))
-                settingsVM.ProxyAddress = proxyAddress;
+                SettingsViewModel.ProxyAddress = proxyAddress;
         }
 
         if (ImGui.IsItemDeactivatedAfterEdit())
             settingsVM.Save();
 
         if (!settingsVM.IsProxyAddressValid)
-            ImGui.TextColored(KnownColor.IndianRed.ToUInt(), Lang.Get("Window.ProxyInvalid"));
+            ImGui.TextColored(ErrorColor, Lang.Get("Window.ProxyInvalid"));
 
         ImGui.NewLine();
 
         ImGui.TextUnformatted(Lang.Get("Window.Language"));
         ImGui.Separator();
 
-        using (var langCombo = ImRaii.Combo("##LanguageCombo", LocalizationManager.Instance().AvailableLanguages.GetValueOrDefault(Plugin.Config.Language)))
+        using (var langCombo = ImRaii.Combo("##LanguageCombo", Lang.AvailableLanguages.GetValueOrDefault(Plugin.Config.Language)))
         {
             if (langCombo)
             {
-                foreach (var (lang, name) in LocalizationManager.Instance().AvailableLanguages)
+                foreach (var (lang, name) in Lang.AvailableLanguages)
                 {
                     if (ImGui.Selectable(name, lang == Plugin.Config.Language))
                         settingsVM.SelectLanguage(lang);
@@ -368,6 +367,25 @@ internal sealed class MainWindow : Window
             dashboardVM.Reset(ref value);
 
         if (ImGui.IsItemHovered())
-            ImGuiOm.TooltipHover(Lang.Get("Window.Reset"));
+            DrawTooltipHover(Lang.Get("Window.Reset"));
     }
+
+    private static void DrawTooltipHover
+    (
+        string text
+    )
+    {
+        if (!ImGui.IsItemHovered())
+            return;
+
+        using var tooltip = ImRaii.Tooltip();
+        ImGui.TextUnformatted(text);
+    }
+
+    #region 常量
+
+    private static readonly Vector4 VoiceNameColor = new(0.529f, 0.808f, 0.980f, 1f);
+    private static readonly Vector4 ErrorColor     = new(0.804f, 0.361f, 0.361f, 1f);
+
+    #endregion
 }

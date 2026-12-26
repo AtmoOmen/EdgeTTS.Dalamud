@@ -1,77 +1,125 @@
-using Dalamud.Plugin;
 using System.Net;
+using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using Dalamud.Game;
+using Dalamud.Interface.Windowing;
+using Dalamud.Plugin;
+using Dalamud.Plugin.Services;
 using EdgeTTS.Models;
-using OmenTools.Dalamud;
-using OmenTools.OmenService;
+using Lumina.Data;
 
 namespace EdgeTTS.Dalamud;
 
-public sealed class Plugin : IAsyncDalamudPlugin
+public sealed class Plugin
+(
+    IDalamudPluginInterface pluginInterface,
+    ICommandManager         commandManager,
+    IClientState            clientState,
+    IPluginLog              pluginLog
+) : IAsyncDalamudPlugin
 {
-    private static IDalamudPluginInterface pluginInterface = null!;
+    private static readonly Lock SaveLock = new();
+
+    private static IDalamudPluginInterface? ActivePluginInterface;
+    private static IPluginLog?              ActivePluginLog;
+
+    private readonly WindowSystem windowSystem = new("EdgeTTS.Dalamud");
+
+    private MainWindow? mainWindow;
+    private PluginIPC?  ipc;
 
     internal static PluginConfig Config { get; private set; } = null!;
 
     internal static EdgeTTSEngine Engine { get; private set; } = null!;
-
-    public Plugin
-    (
-        IDalamudPluginInterface pi
-    ) =>
-        pluginInterface = pi;
 
     public async Task LoadAsync
     (
         CancellationToken cancellationToken
     )
     {
-        await DService.InitAsync(pluginInterface, cancellationToken: cancellationToken);
+        ActivePluginInterface = pluginInterface;
+        ActivePluginLog       = pluginLog;
 
-        Lang.Initialize(Path.Combine(pluginInterface.AssemblyLocation.DirectoryName, "Assets", "Langs"));
+        var assemblyDir = pluginInterface.AssemblyLocation.DirectoryName ?? AppContext.BaseDirectory;
 
-        Config = await LoadConfigAsync(cancellationToken);
-        LocalizationManager.Instance().LoadLanguage(Config.Language);
+        Lang.Initialize(Path.Combine(assemblyDir, "Assets", "Langs"), pluginLog);
+
+        Config = await LoadConfigAsync(cancellationToken).ConfigureAwait(false);
+        Lang.LoadLanguage(Config.Language);
 
         Engine = new
         (
             Path.Combine(pluginInterface.GetPluginConfigDirectory(), "Cache"),
-            pluginInterface.AssemblyLocation.DirectoryName,
-            str => DLog.Debug(str)
+            assemblyDir,
+            str => pluginLog.Debug(str)
         );
         ApplyEngineOptions();
 
         Save();
 
-        var windowManager = WindowManager.Instance();
-        windowManager.AddWindow<MainWindow>();
-        windowManager.RegDrawScopes(() => FontManager.Instance().UIFont.Push());
+        mainWindow = new();
+        windowSystem.AddWindow(mainWindow);
 
-        var commandManager = CommandManager.Instance();
-        commandManager.MainCommand = new("/edgetts", new(OnCommand) { HelpMessage = Lang.Get("Command.Main.Help") });
-        commandManager.AddSubCommand("speak", new(OnSpeakCommand) { HelpMessage = Lang.Get("Command.Speak.Help") });
-        commandManager.AddSubCommand("stop",  new(OnStopCommand) { HelpMessage  = Lang.Get("Command.Stop.Help") });
-
+        pluginInterface.UiBuilder.Draw         += windowSystem.Draw;
         pluginInterface.UiBuilder.OpenConfigUi += OpenConfigUi;
 
-        IPCAttributeRegistry.RegStaticIPCs(typeof(PluginIPC));
+        commandManager.AddHandler(MAIN_COMMAND, new(OnCommand) { HelpMessage = Lang.Get("Command.Main.Help") });
+
+        ipc = new(pluginInterface);
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        IPCAttributeRegistry.UnregStaticIPCs(typeof(PluginIPC));
+        ipc?.Dispose();
+        ipc = null;
+
+        commandManager.RemoveHandler(MAIN_COMMAND);
+
         pluginInterface.UiBuilder.OpenConfigUi -= OpenConfigUi;
+        pluginInterface.UiBuilder.Draw         -= windowSystem.Draw;
+
+        windowSystem.RemoveAllWindows();
+        mainWindow = null;
+
         Engine.Dispose();
-        await DService.UninitAsync();
+
+        ActivePluginInterface = null;
+        ActivePluginLog       = null;
+
+        return ValueTask.CompletedTask;
     }
 
     internal static void Save()
     {
-        var json = JsonSerializer.Serialize(Config, JsonSerializerOptions.GetSharedIndented());
-        SecureSaveHelper.Instance().WriteAllText(pluginInterface.ConfigFile.FullName, json);
+        if (ActivePluginInterface == null)
+            return;
+
+        var configPath = ActivePluginInterface.ConfigFile.FullName;
+        var json       = JsonSerializer.Serialize(Config, JSONOptions);
+
+        lock (SaveLock)
+        {
+            try
+            {
+                var directory = Path.GetDirectoryName(configPath);
+
+                if (!string.IsNullOrEmpty(directory))
+                    Directory.CreateDirectory(directory);
+
+                var tempPath = $"{configPath}.tmp";
+                File.WriteAllText(tempPath, json, UTF8NoBOM);
+                File.Move(tempPath, configPath, true);
+            }
+            catch (Exception ex)
+            {
+                ActivePluginLog?.Error(ex, "保存配置文件失败");
+            }
+        }
     }
 
-    private static async Task<PluginConfig> LoadConfigAsync
+    private async Task<PluginConfig> LoadConfigAsync
     (
         CancellationToken cancellationToken
     )
@@ -79,19 +127,38 @@ public sealed class Plugin : IAsyncDalamudPlugin
         var configPath = pluginInterface.ConfigFile.FullName;
 
         if (!File.Exists(configPath))
-            return new();
+            return CreateDefaultConfig();
 
         try
         {
             var json = await File.ReadAllTextAsync(configPath, cancellationToken).ConfigureAwait(false);
-            return JsonSerializer.Deserialize<PluginConfig>(json, JsonSerializerOptions.GetShared()) ?? new();
+            return JsonSerializer.Deserialize<PluginConfig>(json, JSONOptions) ?? CreateDefaultConfig();
         }
         catch (Exception ex)
         {
-            DLog.Error("加载配置文件失败", ex);
-            return new();
+            pluginLog.Error(ex, "加载配置文件失败");
+            return CreateDefaultConfig();
         }
     }
+
+    private PluginConfig CreateDefaultConfig() =>
+        new()
+        {
+            Language = MapClientLanguage(clientState.ClientLanguage)
+        };
+
+    private static Language MapClientLanguage
+    (
+        ClientLanguage clientLanguage
+    ) =>
+        clientLanguage switch
+        {
+            ClientLanguage.Japanese => Language.Japanese,
+            ClientLanguage.English  => Language.English,
+            ClientLanguage.German   => Language.German,
+            ClientLanguage.French   => Language.French,
+            _                       => Language.ChineseSimplified
+        };
 
     internal static void ApplyEngineOptions()
     {
@@ -224,13 +291,10 @@ public sealed class Plugin : IAsyncDalamudPlugin
         return settings;
     }
 
-    private static void OpenConfigUi()
-    {
-        if (WindowManager.Instance().Get<MainWindow>() is { } window)
-            window.IsOpen ^= true;
-    }
+    private void OpenConfigUi() =>
+        mainWindow?.IsOpen ^= true;
 
-    private static void OnCommand
+    private void OnCommand
     (
         string command,
         string args
@@ -238,32 +302,53 @@ public sealed class Plugin : IAsyncDalamudPlugin
     {
         args = args.Trim();
 
-        if (!string.IsNullOrWhiteSpace(args))
+        if (string.IsNullOrWhiteSpace(args))
         {
-            Speak(args);
+            OpenConfigUi();
             return;
         }
 
-        if (WindowManager.Instance().Get<MainWindow>() is { } window)
-            window.IsOpen ^= true;
+        var separatorIndex = args.IndexOf(' ');
+        var subCommand = separatorIndex < 0 ?
+                             args :
+                             args[..separatorIndex];
+        var remainder = separatorIndex < 0 ?
+                            string.Empty :
+                            args[(separatorIndex + 1)..].Trim();
+
+        if (subCommand.Equals("stop", StringComparison.OrdinalIgnoreCase) && string.IsNullOrEmpty(remainder))
+        {
+            Stop();
+            return;
+        }
+
+        if (subCommand.Equals("speak", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!string.IsNullOrWhiteSpace(remainder))
+                Speak(remainder);
+
+            return;
+        }
+
+        Speak(args);
     }
 
-    private static void OnSpeakCommand
-    (
-        string command,
-        string args
-    )
+    #region 常量
+
+    private const string MAIN_COMMAND = "/edgetts";
+
+    private static readonly UTF8Encoding UTF8NoBOM = new(false);
+
+    private static readonly JsonSerializerOptions JSONOptions = new()
     {
-        args = args.Trim();
+        IncludeFields               = true,
+        PropertyNameCaseInsensitive = true,
+        AllowTrailingCommas         = true,
+        ReadCommentHandling         = JsonCommentHandling.Skip,
+        Encoder                     = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        NumberHandling              = JsonNumberHandling.AllowNamedFloatingPointLiterals,
+        WriteIndented               = true
+    };
 
-        if (!string.IsNullOrWhiteSpace(args))
-            Speak(args);
-    }
-
-    private static void OnStopCommand
-    (
-        string command,
-        string args
-    ) =>
-        Stop();
+    #endregion
 }

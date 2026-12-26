@@ -1,6 +1,5 @@
 using EdgeTTS.Models;
 using Lumina.Data;
-using OmenTools.OmenService;
 
 namespace EdgeTTS.Dalamud.ViewModels;
 
@@ -92,7 +91,7 @@ internal sealed class SettingsViewModel
     public void RefreshDevices() =>
         engine.ReloadAudioDevicesData();
 
-    public int SynthesisTimeoutSeconds
+    public static int SynthesisTimeoutSeconds
     {
         get => Plugin.Config.SynthesisTimeoutSeconds;
         set
@@ -113,7 +112,7 @@ internal sealed class SettingsViewModel
         }
     }
 
-    public string ProxyAddress
+    public static string ProxyAddress
     {
         get => Plugin.Config.ProxyAddress;
         set
@@ -138,7 +137,7 @@ internal sealed class SettingsViewModel
             return;
 
         Plugin.Config.Language = lang;
-        LocalizationManager.Instance().LoadLanguage(lang);
+        Lang.LoadLanguage(lang);
         save();
     }
 }

@@ -1,84 +1,76 @@
-using OmenTools.Dalamud.Attributes;
+using Dalamud.Plugin;
 
 namespace EdgeTTS.Dalamud;
 
-public static class PluginIPC
+internal sealed class PluginIPC : IDisposable
 {
-    [IPCProvider("EdgeTTS.Speak")]
-    public static void Speak
-    (
-        string text
-    ) =>
-        Plugin.Speak(text);
+    private readonly List<Action> unregisterActions = [];
 
-    [IPCProvider("EdgeTTS.SpeakWithOptions")]
-    public static void SpeakWithOptions
+    public PluginIPC
     (
-        string  text,
-        object? speed  = null,
-        object? pitch  = null,
-        object? volume = null
-    ) =>
-        Plugin.Speak(text, ToOption(speed), ToOption(pitch), ToOption(volume));
+        IDalamudPluginInterface pluginInterface
+    )
+    {
+        var speak = pluginInterface.GetIpcProvider<string, object>("EdgeTTS.Speak");
+        speak.RegisterAction(Plugin.Speak);
+        unregisterActions.Add(speak.UnregisterAction);
 
-    [IPCProvider("EdgeTTS.SpeakAsync")]
-    public static Task SpeakAsync
-    (
-        string            text,
-        CancellationToken cancellationToken
-    ) =>
-        Plugin.SpeakAsync(text, cancellationToken);
+        var speakWithOptions = pluginInterface.GetIpcProvider<string, object?, object?, object?, object>("EdgeTTS.SpeakWithOptions");
+        speakWithOptions.RegisterAction((text, speed, pitch, volume) => Plugin.Speak(text, ToOption(speed), ToOption(pitch), ToOption(volume)));
+        unregisterActions.Add(speakWithOptions.UnregisterAction);
 
-    [IPCProvider("EdgeTTS.SpeakWithOptionsAsync")]
-    public static Task SpeakWithOptionsAsync
-    (
-        string            text,
-        object?           speed             = null,
-        object?           pitch             = null,
-        object?           volume            = null,
-        CancellationToken cancellationToken = default
-    ) =>
-        Plugin.SpeakAsync(text, ToOption(speed), ToOption(pitch), ToOption(volume), cancellationToken);
+        var speakAsync = pluginInterface.GetIpcProvider<string, CancellationToken, Task>("EdgeTTS.SpeakAsync");
+        speakAsync.RegisterFunc(Plugin.SpeakAsync);
+        unregisterActions.Add(speakAsync.UnregisterFunc);
 
-    [IPCProvider("EdgeTTS.Synthesize")]
-    public static void Synthesize
-    (
-        string text
-    ) =>
-        Plugin.Synthesize(text);
+        var speakWithOptionsAsync = pluginInterface.GetIpcProvider<string, object?, object?, object?, CancellationToken, Task>("EdgeTTS.SpeakWithOptionsAsync");
+        speakWithOptionsAsync.RegisterFunc
+        ((text, speed, pitch, volume, cancellationToken) =>
+             Plugin.SpeakAsync(text, ToOption(speed), ToOption(pitch), ToOption(volume), cancellationToken)
+        );
+        unregisterActions.Add(speakWithOptionsAsync.UnregisterFunc);
 
-    [IPCProvider("EdgeTTS.SynthesizeWithOptions")]
-    public static void SynthesizeWithOptions
-    (
-        string  text,
-        object? speed  = null,
-        object? pitch  = null,
-        object? volume = null
-    ) =>
-        Plugin.Synthesize(text, ToOption(speed), ToOption(pitch), ToOption(volume));
+        var synthesize = pluginInterface.GetIpcProvider<string, object>("EdgeTTS.Synthesize");
+        synthesize.RegisterAction(Plugin.Synthesize);
+        unregisterActions.Add(synthesize.UnregisterAction);
 
-    [IPCProvider("EdgeTTS.SynthesizeAsync")]
-    public static Task SynthesizeAsync
-    (
-        string            text,
-        CancellationToken cancellationToken
-    ) =>
-        Plugin.SynthesizeAsync(text, cancellationToken);
+        var synthesizeWithOptions = pluginInterface.GetIpcProvider<string, object?, object?, object?, object>("EdgeTTS.SynthesizeWithOptions");
+        synthesizeWithOptions.RegisterAction((text, speed, pitch, volume) => Plugin.Synthesize(text, ToOption(speed), ToOption(pitch), ToOption(volume)));
+        unregisterActions.Add(synthesizeWithOptions.UnregisterAction);
 
-    [IPCProvider("EdgeTTS.SynthesizeWithOptionsAsync")]
-    public static Task SynthesizeWithOptionsAsync
-    (
-        string            text,
-        object?           speed             = null,
-        object?           pitch             = null,
-        object?           volume            = null,
-        CancellationToken cancellationToken = default
-    ) =>
-        Plugin.SynthesizeAsync(text, ToOption(speed), ToOption(pitch), ToOption(volume), cancellationToken);
+        var synthesizeAsync = pluginInterface.GetIpcProvider<string, CancellationToken, Task>("EdgeTTS.SynthesizeAsync");
+        synthesizeAsync.RegisterFunc(Plugin.SynthesizeAsync);
+        unregisterActions.Add(synthesizeAsync.UnregisterFunc);
 
-    [IPCProvider("EdgeTTS.Stop")]
-    public static void Stop() =>
-        Plugin.Stop();
+        var synthesizeWithOptionsAsync = pluginInterface.GetIpcProvider<string, object?, object?, object?, CancellationToken, Task>
+            ("EdgeTTS.SynthesizeWithOptionsAsync");
+        synthesizeWithOptionsAsync.RegisterFunc
+        ((text, speed, pitch, volume, cancellationToken) =>
+             Plugin.SynthesizeAsync(text, ToOption(speed), ToOption(pitch), ToOption(volume), cancellationToken)
+        );
+        unregisterActions.Add(synthesizeWithOptionsAsync.UnregisterFunc);
+
+        var stop = pluginInterface.GetIpcProvider<object>("EdgeTTS.Stop");
+        stop.RegisterAction(Plugin.Stop);
+        unregisterActions.Add(stop.UnregisterAction);
+    }
+
+    public void Dispose()
+    {
+        foreach (var unregister in unregisterActions)
+        {
+            try
+            {
+                unregister();
+            }
+            catch
+            {
+                // ignored
+            }
+        }
+
+        unregisterActions.Clear();
+    }
 
     private static int? ToOption
     (
