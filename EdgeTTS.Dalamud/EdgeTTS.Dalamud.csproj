@@ -9,6 +9,7 @@
 
     <ItemGroup>
         <ProjectReference Include="..\EdgeTTS\EdgeTTS.csproj"/>
+        <ProjectReference Include="..\LvdouTTS\LvdouTTS.csproj"/>
         <None Include="Assets\Langs\*.json" CopyToOutputDirectory="Always"/>
         <None Include="Assets\icon.png" CopyToOutputDirectory="Always"/>
         <None Include="EdgeTTS.Dalamud.json"/>

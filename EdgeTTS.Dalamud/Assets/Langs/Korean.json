@@ -37,5 +37,19 @@
     "Window.Voices": "음성",
     "Window.Volume": "볼륨",
     "Window.UseProxy": "프록시 사용",
-    "Window.Language": "언어"
+    "Window.Language": "언어",
+    "Window.Engine": "합성 엔진",
+    "Window.EngineEdgeTTS": "EdgeTTS (클라우드)",
+    "Window.EngineLvdou": "녹두 (로컬 저지연)",
+    "Window.LvdouBadge": "로컬 / 중국어 전용",
+    "Lvdou.Voice.lvdou": "녹두 (원본)",
+    "Lvdou.Voice.uncle": "아저씨",
+    "Lvdou.Voice.child": "어린이",
+    "Lvdou.Voice.elf": "엘프",
+    "Lvdou.Voice.robot": "로봇",
+    "Lvdou.Voice.drama": "과장",
+    "Lvdou.Voice.cold": "오들오들",
+    "Lvdou.Voice.crowd": "무리",
+    "Lvdou.Voice.phone": "무전기",
+    "Lvdou.PresetHint": "로컬 모델은 중국어(만다린)만 지원하며, 프리셋은 단일 기본 음성을 실시간 변조합니다."
 }

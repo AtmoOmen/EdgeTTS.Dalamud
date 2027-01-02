@@ -37,5 +37,19 @@
     "Window.Voices": "声",
     "Window.Volume": "音量",
     "Window.UseProxy": "プロキシを使用",
-    "Window.Language": "言語"
+    "Window.Language": "言語",
+    "Window.Engine": "合成エンジン",
+    "Window.EngineEdgeTTS": "EdgeTTS（クラウド）",
+    "Window.EngineLvdou": "緑豆（ローカル低遅延）",
+    "Window.LvdouBadge": "ローカル / 中国語のみ",
+    "Lvdou.Voice.lvdou": "緑豆（オリジナル）",
+    "Lvdou.Voice.uncle": "おじさん",
+    "Lvdou.Voice.child": "子ども",
+    "Lvdou.Voice.elf": "エルフ",
+    "Lvdou.Voice.robot": "ロボット",
+    "Lvdou.Voice.drama": "オーバー",
+    "Lvdou.Voice.cold": "震え声",
+    "Lvdou.Voice.crowd": "群れ",
+    "Lvdou.Voice.phone": "無線機",
+    "Lvdou.PresetHint": "ローカルモデルは中国語（標準語）のみ対応。プリセットは単一ベース音声をリアルタイム加工します。"
 }

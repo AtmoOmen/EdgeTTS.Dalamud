@@ -14,39 +14,6 @@
         "resolved": "1.2.39",
         "contentHash": "fcFN01tDTIQqDuTwr1jUQK/geofiwjG5DycJQOnC72i1SsLAk1ELe+apBOuZ11UMQG8YKFZG1FgvjZPbqHyatg=="
       },
-      "AngleSharp": {
-        "type": "Transitive",
-        "resolved": "1.8.5",
-        "contentHash": "BUgFIpmkjwMPi6QneHUHaprjUOGSXoWEF/xi/2seHCpnI8XMHACNiC09rn9qL8jbxrP8jWyJ3DnOjsGvXWNGmw=="
-      },
-      "GuerrillaNtp": {
-        "type": "Transitive",
-        "resolved": "3.1.0",
-        "contentHash": "KebM3/iZtZWgeFuGTQJyWu+VQKAeq1xXY9bkSSDv27hALxDtSdJAfPnT8dWpl7ti2B3ajnMj70/VLXY4D3bupg=="
-      },
-      "Markdig": {
-        "type": "Transitive",
-        "resolved": "1.4.1",
-        "contentHash": "laiWlBRnwVqQlY9eWR56+uteUVtR+LpGw0doMSpirFuxdplSi3V59UOGRTepJaE8hJvfKGcCoguIZ8jmUHcEnA=="
-      },
-      "MessageFormat": {
-        "type": "Transitive",
-        "resolved": "8.0.0",
-        "contentHash": "+nmYgGQVhGXmvQd+AMYILZGTxOP4J9tOR3KbjoxMDDICRrSzHYB9v1aRRVnXkD1ZeBapscFWIf5B/ck3p9R1mg=="
-      },
-      "Microsoft.Extensions.DependencyInjection": {
-        "type": "Transitive",
-        "resolved": "10.0.13",
-        "contentHash": "4tnWU9vrU/A8NwYe9Z6wvieZ0EBb/uM82LAT+edNhdepOBWREZ7M7mzb941EIDPJaeOFdbVrDd5+7s9e89U6bQ==",
-        "dependencies": {
-          "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.13"
-        }
-      },
-      "Microsoft.Extensions.DependencyInjection.Abstractions": {
-        "type": "Transitive",
-        "resolved": "10.0.13",
-        "contentHash": "G2GrGWNAPZBsii2F6AU8n+JT2tC1/I0Ml/e9ZyNCgPjf3hZqronP7o0X91aAynCmVeae8KkSIUNXXeXCNRmdVQ=="
-      },
       "NAudio": {
         "type": "Transitive",
         "resolved": "2.2.1",
@@ -105,36 +72,28 @@
           "NAudio.Core": "2.2.1"
         }
       },
-      "System.Net.WebSockets.Client.Managed": {
+      "System.Numerics.Tensors": {
         "type": "Transitive",
-        "resolved": "1.0.22",
-        "contentHash": "WqEOxPlXjuZrIjUtXNE9NxEfU/n5E35iV2PtoZdJSUC4tlrqwHnTee+wvMIM4OUaJWmwrymeqcgYrE0IkGAgLA=="
+        "resolved": "10.0.16",
+        "contentHash": "I6VVg5h/p3PMcLTv79Fduuk4zZqUg1eSMTV9UexaHYLjK7XKfyrkVArC6P3ZBB8HRKaqFVBOFCcKefTlALim1Q=="
       },
-      "TinyPinyin": {
+      "ToolGood.Words.Pinyin": {
         "type": "Transitive",
-        "resolved": "1.1.0",
-        "contentHash": "pwe99NXsWkSeJdOwzcweorlyoB2frOlTU37QwzmnnxfRT5vRENXm4UOl5g4Nxq5V9lYOBWK1mZIozFfIlDVjYA=="
+        "resolved": "3.1.0.4",
+        "contentHash": "QG51dprs+F9FWNoqCAgyBC/IV+sLFv7sNgQvAu7kbLp4IClnPdHTiX/K+4xo+Ippv6szabixTEBfFkvKSLs5Mw=="
       },
       "edgetts": {
         "type": "Project",
         "dependencies": {
-          "NAudio": "[2.2.1, )",
-          "System.Net.WebSockets.Client.Managed": "[1.0.22, )"
+          "NAudio": "[2.2.1, )"
         }
       },
-      "ffxivclientstructs.expansion": {
-        "type": "Project"
-      },
-      "omentools": {
+      "lvdoutts": {
         "type": "Project",
         "dependencies": {
-          "AngleSharp": "[1.8.5, )",
-          "FFXIVClientStructs.Expansion": "[1.0.0, )",
-          "GuerrillaNtp": "[3.1.0, )",
-          "Markdig": "[1.4.1, )",
-          "MessageFormat": "[8.0.0, )",
-          "Microsoft.Extensions.DependencyInjection": "[10.0.13, )",
-          "TinyPinyin": "[1.1.0, )"
+          "NAudio": "[2.2.1, )",
+          "System.Numerics.Tensors": "[10.0.16, )",
+          "ToolGood.Words.Pinyin": "[3.1.0.4, )"
         }
       }
     }

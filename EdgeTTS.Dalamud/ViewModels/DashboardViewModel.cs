@@ -1,4 +1,5 @@
 using EdgeTTS.Models;
+using LvdouTTS;
 
 namespace EdgeTTS.Dalamud.ViewModels;
 
@@ -42,6 +43,29 @@ internal sealed class DashboardViewModel
     public VoiceInfo? SelectedVoice =>
         engine.GetVoice(settings.Voice);
 
+    public static bool IsLvdouEngine =>
+        Plugin.Config.EngineType == SynthesisEngineType.Lvdou;
+
+    public static LvdouVoicePreset SelectedLvdouPreset =>
+        LvdouVoicePreset.GetOrDefault(Plugin.Config.LvdouVoice);
+
+    public SynthesisEngineType EngineType
+    {
+        get => Plugin.Config.EngineType;
+        set
+        {
+            if (Plugin.Config.EngineType == value)
+                return;
+
+            Plugin.Config.EngineType = value;
+            Plugin.Stop();
+            save();
+
+            if (value == SynthesisEngineType.Lvdou)
+                _ = Task.Run(() => Plugin.LvdouEngine.WarmUp());
+        }
+    }
+
     // ── 参数 ref 属性, 指向本地可变副本供 ImGui 滑块直接修改 ──
 
     public ref int SpeedRef  => ref speed;
@@ -66,7 +90,7 @@ internal sealed class DashboardViewModel
             Plugin.Speak(TestText);
     }
 
-    public void Stop() =>
+    public static void Stop() =>
         Plugin.Stop();
 
     public void ApplyValues()

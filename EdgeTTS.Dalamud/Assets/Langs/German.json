@@ -37,5 +37,19 @@
     "Window.Voices": "Stimmen",
     "Window.Volume": "Lautstärke",
     "Window.UseProxy": "Proxy verwenden",
-    "Window.Language": "Sprache"
+    "Window.Language": "Sprache",
+    "Window.Engine": "Synthese-Engine",
+    "Window.EngineEdgeTTS": "EdgeTTS (Cloud)",
+    "Window.EngineLvdou": "Lvdou (Lokal niedrige Latenz)",
+    "Window.LvdouBadge": "Lokal / Nur Mandarin",
+    "Lvdou.Voice.lvdou": "Lvdou (Original)",
+    "Lvdou.Voice.uncle": "Tief",
+    "Lvdou.Voice.child": "Kind",
+    "Lvdou.Voice.elf": "Elf",
+    "Lvdou.Voice.robot": "Roboter",
+    "Lvdou.Voice.drama": "Dramatisch",
+    "Lvdou.Voice.cold": "Zitternd",
+    "Lvdou.Voice.crowd": "Menge",
+    "Lvdou.Voice.phone": "Funkgerät",
+    "Lvdou.PresetHint": "Das lokale Modell unterstützt nur Mandarin; Voreinstellungen verändern eine einzelne Basisstimme."
 }

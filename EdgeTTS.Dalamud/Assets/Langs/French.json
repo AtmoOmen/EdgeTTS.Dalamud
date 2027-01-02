@@ -37,5 +37,19 @@
     "Window.Voices": "Voix",
     "Window.Volume": "Volume",
     "Window.UseProxy": "Utiliser un proxy",
-    "Window.Language": "Langue"
+    "Window.Language": "Langue",
+    "Window.Engine": "Moteur de synthèse",
+    "Window.EngineEdgeTTS": "EdgeTTS (Cloud)",
+    "Window.EngineLvdou": "Lvdou (Local basse latence)",
+    "Window.LvdouBadge": "Local / Mandarin uniquement",
+    "Lvdou.Voice.lvdou": "Lvdou (Original)",
+    "Lvdou.Voice.uncle": "Grave",
+    "Lvdou.Voice.child": "Enfant",
+    "Lvdou.Voice.elf": "Elfe",
+    "Lvdou.Voice.robot": "Robot",
+    "Lvdou.Voice.drama": "Expressif",
+    "Lvdou.Voice.cold": "Tremblant",
+    "Lvdou.Voice.crowd": "Foule",
+    "Lvdou.Voice.phone": "Radio tactique",
+    "Lvdou.PresetHint": "Le modèle local ne prend en charge que le mandarin ; les préréglages modifient une seule voix de base."
 }

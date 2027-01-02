@@ -58,6 +58,23 @@ internal sealed class MainWindow : Window
 
     private void DrawHeader()
     {
+        if (DashboardViewModel.IsLvdouEngine)
+        {
+            var preset = DashboardViewModel.SelectedLvdouPreset;
+
+            ImGui.TextUnformatted($"{Lang.Get("Window.CurrentVoice")}: ");
+
+            ImGui.SameLine();
+            ImGui.TextColored(VoiceNameColor, Lang.Get($"Lvdou.Voice.{preset.Id}"));
+
+            ImGui.SameLine();
+            ImGui.TextDisabled($"({Lang.Get("Window.LvdouBadge")})");
+
+            ImGui.Spacing();
+            ImGui.Separator();
+            return;
+        }
+
         var voice = dashboardVM.SelectedVoice;
 
         if (voice == null)
@@ -86,6 +103,23 @@ internal sealed class MainWindow : Window
         using var child = ImRaii.Child("DashboardChild", new(0f, 0f), false, ImGuiWindowFlags.NoScrollbar);
         if (!child)
             return;
+
+        // ── 合成引擎 ──
+        ImGui.TextUnformatted(Lang.Get("Window.Engine"));
+        ImGui.Separator();
+
+        var isEdge  = dashboardVM.EngineType == SynthesisEngineType.EdgeTTS;
+        var isLvdou = dashboardVM.EngineType == SynthesisEngineType.Lvdou;
+
+        if (ImGui.RadioButton(Lang.Get("Window.EngineEdgeTTS"), isEdge))
+            dashboardVM.EngineType = SynthesisEngineType.EdgeTTS;
+
+        ImGui.SameLine();
+
+        if (ImGui.RadioButton(Lang.Get("Window.EngineLvdou"), isLvdou))
+            dashboardVM.EngineType = SynthesisEngineType.Lvdou;
+
+        ImGui.Spacing();
 
         // ── 基础参数 ──
         ImGui.TextUnformatted(Lang.Get("Window.VoiceOptions"));
@@ -118,11 +152,17 @@ internal sealed class MainWindow : Window
         ImGui.SameLine();
 
         if (ImGui.Button(Lang.Get("Window.Stop"), new(ImGui.GetContentRegionAvail().X, 0f)))
-            dashboardVM.Stop();
+            DashboardViewModel.Stop();
     }
 
     private void DrawVoiceExplorer()
     {
+        if (VoiceExplorerViewModel.IsLvdouEngine)
+        {
+            DrawLvdouVoices();
+            return;
+        }
+
         voiceVM.PollRefresh();
 
         // 搜索栏
@@ -295,37 +335,40 @@ internal sealed class MainWindow : Window
         if (ImGui.Button($"{refreshLabel}###RefreshDevices"))
             settingsVM.RefreshDevices();
 
-        ImGui.NewLine();
-
-        ImGui.TextUnformatted(Lang.Get("Window.NetworkAndSynthesis"));
-        ImGui.Separator();
-
-        var timeout = SettingsViewModel.SynthesisTimeoutSeconds;
-
-        if (ImGui.SliderInt($"{Lang.Get("Window.SynthesisTimeout")}###SynthesisTimeout", ref timeout, 1, 60, "%d秒"))
-            SettingsViewModel.SynthesisTimeoutSeconds = timeout;
-
-        if (ImGui.IsItemDeactivatedAfterEdit())
-            settingsVM.Save();
-
-        var useProxy = settingsVM.UseProxy;
-
-        if (ImGui.Checkbox(Lang.Get("Window.UseProxy"), ref useProxy))
-            settingsVM.UseProxy = useProxy;
-
-        var proxyAddress = SettingsViewModel.ProxyAddress;
-
-        using (ImRaii.Disabled(!settingsVM.UseProxy))
+        if (!DashboardViewModel.IsLvdouEngine)
         {
-            if (ImGui.InputTextWithHint("##ProxyAddressInput", Lang.Get("Window.ProxyAddress"), ref proxyAddress, 256))
-                SettingsViewModel.ProxyAddress = proxyAddress;
+            ImGui.NewLine();
+
+            ImGui.TextUnformatted(Lang.Get("Window.NetworkAndSynthesis"));
+            ImGui.Separator();
+
+            var timeout = SettingsViewModel.SynthesisTimeoutSeconds;
+
+            if (ImGui.SliderInt($"{Lang.Get("Window.SynthesisTimeout")}###SynthesisTimeout", ref timeout, 1, 60, "%d秒"))
+                SettingsViewModel.SynthesisTimeoutSeconds = timeout;
+
+            if (ImGui.IsItemDeactivatedAfterEdit())
+                settingsVM.Save();
+
+            var useProxy = settingsVM.UseProxy;
+
+            if (ImGui.Checkbox(Lang.Get("Window.UseProxy"), ref useProxy))
+                settingsVM.UseProxy = useProxy;
+
+            var proxyAddress = SettingsViewModel.ProxyAddress;
+
+            using (ImRaii.Disabled(!settingsVM.UseProxy))
+            {
+                if (ImGui.InputTextWithHint("##ProxyAddressInput", Lang.Get("Window.ProxyAddress"), ref proxyAddress, 256))
+                    SettingsViewModel.ProxyAddress = proxyAddress;
+            }
+
+            if (ImGui.IsItemDeactivatedAfterEdit())
+                settingsVM.Save();
+
+            if (!settingsVM.IsProxyAddressValid)
+                ImGui.TextColored(ErrorColor, Lang.Get("Window.ProxyInvalid"));
         }
-
-        if (ImGui.IsItemDeactivatedAfterEdit())
-            settingsVM.Save();
-
-        if (!settingsVM.IsProxyAddressValid)
-            ImGui.TextColored(ErrorColor, Lang.Get("Window.ProxyInvalid"));
 
         ImGui.NewLine();
 
@@ -341,6 +384,39 @@ internal sealed class MainWindow : Window
                     if (ImGui.Selectable(name, lang == Plugin.Config.Language))
                         settingsVM.SelectLanguage(lang);
                 }
+            }
+        }
+    }
+
+    private void DrawLvdouVoices()
+    {
+        ImGui.TextDisabled(Lang.Get("Lvdou.PresetHint"));
+        ImGui.Spacing();
+
+        using var child = ImRaii.Child("LvdouVoiceListChild", new(0f, 0f), true);
+        if (!child)
+            return;
+
+        foreach (var preset in VoiceExplorerViewModel.LvdouPresets)
+        {
+            var selected = VoiceExplorerViewModel.IsLvdouSelected(preset.Id);
+            var label    = Lang.Get($"Lvdou.Voice.{preset.Id}");
+
+            if (ImGui.Selectable($"{label}###Lvdou_{preset.Id}", selected))
+                voiceVM.SelectLvdouVoice(preset);
+
+            if (ImGui.IsItemHovered())
+            {
+                var summary =
+                    $"Pitch: {preset.PitchSemitones:+0.#;-0.#;0} st | Range: {preset.PitchRange:0.##}x | Tract: {preset.TractScale:0.##}x | Speed: {preset.SpeedScale:0.##}x";
+
+                if (preset.CrowdCount > 1)
+                    summary += $" | Crowd: {preset.CrowdCount}";
+
+                if (preset.PlaceEffect != LvdouTTS.LvdouPlaceEffect.None)
+                    summary += $" | FX: {preset.PlaceEffect}";
+
+                ImGui.SetTooltip($"{label}\n{summary}");
             }
         }
     }

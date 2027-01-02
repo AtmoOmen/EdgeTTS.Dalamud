@@ -37,5 +37,19 @@
     "Window.Voices": "音色",
     "Window.Volume": "音量",
     "Window.UseProxy": "使用代理",
-    "Window.Language": "语言"
+    "Window.Language": "语言",
+    "Window.Engine": "合成引擎",
+    "Window.EngineEdgeTTS": "EdgeTTS（云端）",
+    "Window.EngineLvdou": "绿豆（本地低延迟）",
+    "Window.LvdouBadge": "本地 / 仅中文普通话",
+    "Lvdou.Voice.lvdou": "绿豆（原声）",
+    "Lvdou.Voice.uncle": "大叔",
+    "Lvdou.Voice.child": "小朋友",
+    "Lvdou.Voice.elf": "小精灵",
+    "Lvdou.Voice.robot": "机器人",
+    "Lvdou.Voice.drama": "戏精",
+    "Lvdou.Voice.cold": "冻僵了",
+    "Lvdou.Voice.crowd": "一群绿豆",
+    "Lvdou.Voice.phone": "战术对讲机",
+    "Lvdou.PresetHint": "本地模型仅支持中文普通话，预设变声基于单一底模实时处理。"
 }

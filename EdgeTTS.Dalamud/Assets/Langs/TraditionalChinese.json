@@ -37,5 +37,19 @@
     "Window.Voices": "音色",
     "Window.Volume": "音量",
     "Window.UseProxy": "使用代理",
-    "Window.Language": "語言"
+    "Window.Language": "語言",
+    "Window.Engine": "合成引擎",
+    "Window.EngineEdgeTTS": "EdgeTTS（雲端）",
+    "Window.EngineLvdou": "綠豆（本機低延遲）",
+    "Window.LvdouBadge": "本機 / 僅中文普通話",
+    "Lvdou.Voice.lvdou": "綠豆（原聲）",
+    "Lvdou.Voice.uncle": "大叔",
+    "Lvdou.Voice.child": "小朋友",
+    "Lvdou.Voice.elf": "小精靈",
+    "Lvdou.Voice.robot": "機器人",
+    "Lvdou.Voice.drama": "戲精",
+    "Lvdou.Voice.cold": "凍僵了",
+    "Lvdou.Voice.crowd": "一群綠豆",
+    "Lvdou.Voice.phone": "戰術對講機",
+    "Lvdou.PresetHint": "本機模型僅支援中文普通話，預設變聲基於單一底模即時處理。"
 }

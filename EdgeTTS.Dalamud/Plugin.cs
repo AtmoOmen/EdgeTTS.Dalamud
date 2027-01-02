@@ -9,6 +9,7 @@ using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 using EdgeTTS.Models;
 using Lumina.Data;
+using LvdouTTS;
 
 namespace EdgeTTS.Dalamud;
 
@@ -34,6 +35,8 @@ public sealed class Plugin
 
     internal static EdgeTTSEngine Engine { get; private set; } = null!;
 
+    internal static LvdouTTSEngine LvdouEngine { get; private set; } = null!;
+
     public async Task LoadAsync
     (
         CancellationToken cancellationToken
@@ -56,6 +59,11 @@ public sealed class Plugin
             str => pluginLog.Debug(str)
         );
         ApplyEngineOptions();
+
+        LvdouEngine = new(str => pluginLog.Debug(str));
+
+        if (Config.EngineType == SynthesisEngineType.Lvdou)
+            _ = Task.Run(() => LvdouEngine.WarmUp(), cancellationToken);
 
         Save();
 
@@ -84,6 +92,7 @@ public sealed class Plugin
         mainWindow = null;
 
         Engine.Dispose();
+        LvdouEngine.Dispose();
 
         ActivePluginInterface = null;
         ActivePluginLog       = null;
@@ -193,8 +202,11 @@ public sealed class Plugin
         return true;
     }
 
-    internal static void Stop() =>
+    internal static void Stop()
+    {
         Engine.Stop();
+        LvdouEngine.Stop();
+    }
 
     internal static void Speak
     (
@@ -213,7 +225,24 @@ public sealed class Plugin
         if (string.IsNullOrWhiteSpace(text))
             return;
 
-        Engine.Speak(text, CreateEffectiveSettings(speed, pitch, volume));
+        var settings = CreateEffectiveSettings(speed, pitch, volume);
+
+        if (Config.EngineType == SynthesisEngineType.Lvdou)
+        {
+            LvdouEngine.Speak
+            (
+                text,
+                Config.LvdouVoice,
+                settings.Speed,
+                settings.Pitch,
+                settings.Volume,
+                settings.DeviceID,
+                settings.PhonemeReplacements
+            );
+            return;
+        }
+
+        Engine.Speak(text, settings);
     }
 
     internal static Task SpeakAsync
@@ -235,7 +264,25 @@ public sealed class Plugin
         if (string.IsNullOrWhiteSpace(text))
             return;
 
-        await Engine.SpeakAsync(text, CreateEffectiveSettings(speed, pitch, volume), cancellationToken).ConfigureAwait(false);
+        var settings = CreateEffectiveSettings(speed, pitch, volume);
+
+        if (Config.EngineType == SynthesisEngineType.Lvdou)
+        {
+            await LvdouEngine.SpeakAsync
+            (
+                text,
+                Config.LvdouVoice,
+                settings.Speed,
+                settings.Pitch,
+                settings.Volume,
+                settings.DeviceID,
+                settings.PhonemeReplacements,
+                cancellationToken
+            ).ConfigureAwait(false);
+            return;
+        }
+
+        await Engine.SpeakAsync(text, settings, cancellationToken).ConfigureAwait(false);
     }
 
     internal static void Synthesize
@@ -255,6 +302,12 @@ public sealed class Plugin
         if (string.IsNullOrWhiteSpace(text))
             return;
 
+        if (Config.EngineType == SynthesisEngineType.Lvdou)
+        {
+            _ = Task.Run(() => LvdouEngine.WarmUp());
+            return;
+        }
+
         Engine.Synthesize(text, CreateEffectiveSettings(speed, pitch, volume));
     }
 
@@ -272,10 +325,15 @@ public sealed class Plugin
         int?              pitch,
         int?              volume,
         CancellationToken cancellationToken
-    ) =>
-        string.IsNullOrWhiteSpace(text) ?
-            Task.CompletedTask :
-            Engine.SynthesizeAsync(text, CreateEffectiveSettings(speed, pitch, volume), cancellationToken);
+    )
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return Task.CompletedTask;
+
+        return Config.EngineType == SynthesisEngineType.Lvdou ?
+                   Task.Run(() => LvdouEngine.WarmUp(), cancellationToken) :
+                   Engine.SynthesizeAsync(text, CreateEffectiveSettings(speed, pitch, volume), cancellationToken);
+    }
 
     private static EdgeTTSSettings CreateEffectiveSettings
     (

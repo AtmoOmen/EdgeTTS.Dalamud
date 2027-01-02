@@ -1,4 +1,5 @@
 using EdgeTTS.Models;
+using LvdouTTS;
 
 namespace EdgeTTS.Dalamud.ViewModels;
 
@@ -35,6 +36,27 @@ internal sealed class VoiceExplorerViewModel
 
     public VoiceInfo? SelectedVoice =>
         engine.GetVoice(settings.Voice);
+
+    public static bool IsLvdouEngine =>
+        Plugin.Config.EngineType == SynthesisEngineType.Lvdou;
+
+    public static IReadOnlyList<LvdouVoicePreset> LvdouPresets =>
+        LvdouVoicePreset.Presets;
+
+    public static bool IsLvdouSelected
+    (
+        string id
+    ) =>
+        string.Equals(Plugin.Config.LvdouVoice, id, StringComparison.OrdinalIgnoreCase);
+
+    public void SelectLvdouVoice
+    (
+        LvdouVoicePreset preset
+    )
+    {
+        Plugin.Config.LvdouVoice = preset.Id;
+        save();
+    }
 
     /// <summary>
     ///     按搜索词过滤后的分组树: 地区 → (性别, 语音列表)
