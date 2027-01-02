@@ -1,103 +1,128 @@
+using EdgeTTS.Dalamud.Audio;
+using EdgeTTS.Dalamud.Speech;
 using EdgeTTS.Models;
 using LvdouTTS;
 
 namespace EdgeTTS.Dalamud.ViewModels;
 
-/// <summary>
-///     合成面板的状态与逻辑, 管理滑块、测试文本与播放
-/// </summary>
 internal sealed class DashboardViewModel
 {
-    private const string DEFAULT_TEST_TEXT = "异国的诗人提出疑问。如果欧米茄作为兵器不断地获得力量并且一直战斗下去的话, 它真的能够找到渴求的答案吗?";
+    private readonly SpeechService speech;
+    private readonly PluginConfig  config;
+    private readonly Action        save;
 
-    private readonly EdgeTTSEngine   engine;
-    private readonly EdgeTTSSettings settings;
-    private readonly Action          save;
-
-    // 本地可变副本, 供 ImGui 滑块 ref 绑定
-    private int speed;
-    private int pitch;
-    private int volume;
+    private int            speed;
+    private int            pitch;
+    private int            volume;
+    private string         testText = DEFAULT_TEST_TEXT;
+    private SpeechPreview? cachedPreview;
+    private bool           previewDirty = true;
 
     public DashboardViewModel
     (
-        EdgeTTSEngine   engine,
-        EdgeTTSSettings settings,
-        Action          save
+        SpeechService speech,
+        PluginConfig  config,
+        Action        save
     )
     {
-        this.engine   = engine;
-        this.settings = settings;
-        this.save     = save;
-        SyncFromSettings();
+        this.speech = speech;
+        this.config = config;
+        this.save   = save;
+        SyncFromConfig();
     }
 
-    /// <summary>
-    ///     测试文本
-    /// </summary>
-    public string TestText { get; set; } = DEFAULT_TEST_TEXT;
-
-    /// <summary>
-    ///     当前选中音色
-    /// </summary>
-    public VoiceInfo? SelectedVoice =>
-        engine.GetVoice(settings.Voice);
-
-    public static bool IsLvdouEngine =>
-        Plugin.Config.EngineType == SynthesisEngineType.Lvdou;
-
-    public static LvdouVoicePreset SelectedLvdouPreset =>
-        LvdouVoicePreset.GetOrDefault(Plugin.Config.LvdouVoice);
-
-    public SynthesisEngineType EngineType
+    public string TestText
     {
-        get => Plugin.Config.EngineType;
+        get => testText;
         set
         {
-            if (Plugin.Config.EngineType == value)
+            if (string.Equals(testText, value, StringComparison.Ordinal))
                 return;
 
-            Plugin.Config.EngineType = value;
-            Plugin.Stop();
-            save();
-
-            if (value == SynthesisEngineType.Lvdou)
-                _ = Task.Run(() => Plugin.LvdouEngine.WarmUp());
+            testText     = value;
+            previewDirty = true;
         }
     }
 
-    // ── 参数 ref 属性, 指向本地可变副本供 ImGui 滑块直接修改 ──
+    public VoiceInfo? SelectedVoice =>
+        speech.EdgeEngine.GetVoice(config.EdgeVoice);
+
+    public bool IsLvdouEngine =>
+        config.EngineType == SynthesisEngineType.Lvdou;
+
+    public LvdouVoicePreset SelectedLvdouPreset =>
+        LvdouVoicePreset.GetOrDefault(config.LvdouVoice);
+
+    public SynthesisEngineType EngineType
+    {
+        get => config.EngineType;
+        set
+        {
+            if (config.EngineType == value)
+                return;
+
+            config.EngineType = value;
+            previewDirty      = true;
+            speech.Stop();
+            save();
+
+            if (value == SynthesisEngineType.Lvdou)
+                speech.WarmUpLvdouInBackground();
+        }
+    }
+
+    public PlaybackMode PlaybackMode
+    {
+        get => config.PlaybackMode;
+        set
+        {
+            if (config.PlaybackMode == value)
+                return;
+
+            config.PlaybackMode = value;
+            save();
+        }
+    }
 
     public ref int SpeedRef  => ref speed;
     public ref int PitchRef  => ref pitch;
     public ref int VolumeRef => ref volume;
 
-    // ── 从 settings 同步本地副本 ──
-
-    public void SyncFromSettings()
+    public void SyncFromConfig()
     {
-        speed  = settings.Speed;
-        pitch  = settings.Pitch;
-        volume = settings.Volume;
+        speed  = config.Speed;
+        pitch  = config.Pitch;
+        volume = config.Volume;
     }
 
-    /// <summary>
-    ///     朗读测试文本
-    /// </summary>
+    public void InvalidatePreview() =>
+        previewDirty = true;
+
+    public SpeechPreview GetPreview()
+    {
+        if (cachedPreview == null || previewDirty)
+        {
+            cachedPreview = speech.Preview(testText);
+            previewDirty  = false;
+        }
+
+        return cachedPreview;
+    }
+
     public void SpeakTest()
     {
-        if (!string.IsNullOrWhiteSpace(TestText))
-            Plugin.Speak(TestText);
+        if (!string.IsNullOrWhiteSpace(testText))
+            speech.Speak(testText);
     }
 
-    public static void Stop() =>
-        Plugin.Stop();
+    public void Stop() =>
+        speech.Stop();
 
     public void ApplyValues()
     {
-        settings.Speed  = speed;
-        settings.Pitch  = pitch;
-        settings.Volume = volume;
+        config.Speed  = speed;
+        config.Pitch  = pitch;
+        config.Volume = volume;
     }
 
     public void Save() =>
@@ -113,4 +138,10 @@ internal sealed class DashboardViewModel
         ApplyValues();
         Save();
     }
+
+    #region 常量
+
+    private const string DEFAULT_TEST_TEXT = "异国的诗人提出疑问。如果欧米茄作为兵器不断地获得力量并且一直战斗下去的话，它真的能够找到渴求的答案吗？";
+
+    #endregion
 }

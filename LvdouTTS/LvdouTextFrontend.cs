@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Frozen;
 using System.Text;
 using ToolGood.Words.Pinyin;
@@ -6,30 +7,65 @@ namespace LvdouTTS;
 
 public static class LvdouTextFrontend
 {
-    public static void WarmUp() =>
+    private static readonly Lazy<ZhimaG2PModel>                G2PModel = new(ZhimaG2PModel.LoadFromEmbeddedResource, LazyThreadSafetyMode.ExecutionAndPublication);
+    private static readonly ConcurrentDictionary<char, string> SingleCharCache = new();
+
+    public static void WarmUp()
+    {
+        _ = G2PModel.Value;
         _ = WordsHelper.GetPinyinList("中", true);
+    }
 
     public static IReadOnlyList<string> ConvertToSentencePinyins
     (
-        string text
+        string                               text,
+        IReadOnlyDictionary<string, string>? pinyinLexicon = null
+    ) =>
+        Analyze(text, pinyinLexicon).Sentences;
+
+    public static LvdouFrontendResult Analyze
+    (
+        string                               text,
+        IReadOnlyDictionary<string, string>? pinyinLexicon = null
     )
     {
         if (string.IsNullOrWhiteSpace(text))
-            return [];
+            return new LvdouFrontendResult();
 
-        var normalized = NormalizeFullWidth(text);
-        var sentences  = SplitSentences(normalized);
-        var results    = new List<string>(sentences.Count);
+        var state      = new AnalysisState();
+        var normalized = NormalizeText(text, state);
+
+        if (string.IsNullOrWhiteSpace(normalized))
+        {
+            return new LvdouFrontendResult
+            {
+                HasHanzi             = state.HasHanzi,
+                HasNonChineseScript  = state.HasNonChineseScript,
+                HasUnmappedASCIIWord = state.HasUnmappedASCIIWord,
+                Warnings             = state.Warnings
+            };
+        }
+
+        var sentences = SplitSentences(normalized);
+        var results   = new List<string>(sentences.Count);
+        var lexicon   = BuildLexiconLookup(pinyinLexicon);
 
         foreach (var sentence in sentences)
         {
-            var reading = ConvertSentence(sentence);
+            var reading = ConvertSentence(sentence, lexicon, state);
 
             if (reading.Length > 0)
                 results.Add(reading);
         }
 
-        return results;
+        return new LvdouFrontendResult
+        {
+            Sentences            = results,
+            HasHanzi             = state.HasHanzi,
+            HasNonChineseScript  = state.HasNonChineseScript,
+            HasUnmappedASCIIWord = state.HasUnmappedASCIIWord,
+            Warnings             = state.Warnings
+        };
     }
 
     internal static IEnumerable<string> GetAllMappedSyllables()
@@ -47,28 +83,56 @@ public static class LvdouTextFrontend
         }
     }
 
-    private static string NormalizeFullWidth
+    private static string NormalizeText
     (
-        string text
+        string        text,
+        AnalysisState state
     )
     {
         var sb = new StringBuilder(text.Length);
 
-        foreach (var c in text)
+        for (var i = 0; i < text.Length; i++)
         {
-            sb.Append
-            (
-                c switch
-                {
-                    >= '\uFF10' and <= '\uFF19' => (char)(c - '\uFF10' + '0'),
-                    >= '\uFF21' and <= '\uFF3A' => (char)(c - '\uFF21' + 'A'),
-                    >= '\uFF41' and <= '\uFF5A' => (char)(c - '\uFF41' + 'a'),
-                    _                           => c
-                }
-            );
+            var c = text[i];
+
+            if (char.IsHighSurrogate(c) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+            {
+                var rune = Rune.GetRuneAt(text, i);
+                i++;
+
+                if (IsSupplementaryHanzi(rune.Value))
+                    state.HasHanzi = true;
+
+                continue;
+            }
+
+            if (IsControlChar(c))
+                continue;
+
+            var mapped = c switch
+            {
+                >= '\uFF10' and <= '\uFF19' => (char)(c - '\uFF10' + '0'),
+                >= '\uFF21' and <= '\uFF3A' => (char)(c - '\uFF21' + 'A'),
+                >= '\uFF41' and <= '\uFF5A' => (char)(c - '\uFF41' + 'a'),
+                '＋'                         => '+',
+                '－' or '—' or '–'           => '-',
+                '／'                         => '/',
+                '％'                         => '%',
+                '．'                         => '.',
+                '：'                         => ':',
+                '～'                         => '~',
+                _                           => c
+            };
+
+            if (IsNonChineseScript(mapped))
+                state.HasNonChineseScript = true;
+            else if (IsHanzi(mapped))
+                state.HasHanzi = true;
+
+            sb.Append(mapped);
         }
 
-        return sb.ToString();
+        return sb.ToString().Replace("……", "，").Replace("...", "，");
     }
 
     private static List<string> SplitSentences
@@ -89,10 +153,13 @@ public static class LvdouTextFrontend
             while (i + 1 < text.Length && text[i + 1] is '。' or '！' or '？' or '!' or '?')
                 i++;
 
+            while (i + 1 < text.Length && text[i + 1] is '”' or '’' or '」' or '』' or '》' or '）' or ')' or ']' or '】')
+                i++;
+
             var segment = text[start..(i + 1)].Trim();
 
             if (segment.Length > 0)
-                list.Add(segment);
+                AddWithLengthSplit(segment, list);
 
             start = i + 1;
         }
@@ -102,15 +169,236 @@ public static class LvdouTextFrontend
             var tail = text[start..].Trim();
 
             if (tail.Length > 0)
-                list.Add(tail);
+                AddWithLengthSplit(tail, list);
         }
 
         return list;
     }
 
+    private static void AddWithLengthSplit
+    (
+        string       sentence,
+        List<string> output
+    )
+    {
+        if (sentence.Length <= MAX_SENTENCE_LENGTH)
+        {
+            output.Add(sentence);
+            return;
+        }
+
+        var start = 0;
+
+        while (start < sentence.Length)
+        {
+            var remaining = sentence.Length - start;
+
+            if (remaining <= MAX_SENTENCE_LENGTH)
+            {
+                var tail = sentence[start..].Trim();
+
+                if (tail.Length > 0)
+                    output.Add(tail);
+
+                break;
+            }
+
+            var limit     = start + MAX_SENTENCE_LENGTH;
+            var splitAt   = -1;
+            var searchMin = start + (MAX_SENTENCE_LENGTH / 2);
+
+            for (var i = limit; i >= searchMin; i--)
+            {
+                if (sentence[i] is '，' or ',' or '；' or ';')
+                {
+                    splitAt = i + 1;
+                    break;
+                }
+            }
+
+            if (splitAt < 0)
+            {
+                for (var i = limit + 1; i < sentence.Length; i++)
+                {
+                    if (sentence[i] is '，' or ',' or '；' or ';')
+                    {
+                        splitAt = i + 1;
+                        break;
+                    }
+                }
+            }
+
+            if (splitAt < 0)
+                splitAt = sentence.Length;
+
+            var part = sentence[start..splitAt].Trim();
+
+            if (part.Length > 0)
+                output.Add(part);
+
+            start = splitAt;
+        }
+    }
+
+    private static LexiconLookup? BuildLexiconLookup
+    (
+        IReadOnlyDictionary<string, string>? rawLexicon
+    )
+    {
+        if (rawLexicon == null || rawLexicon.Count == 0)
+            return null;
+
+        var byFirstChar = new Dictionary<char, List<LexiconEntry>>();
+
+        foreach (var (key, value) in rawLexicon)
+        {
+            if (string.IsNullOrEmpty(key) || string.IsNullOrWhiteSpace(value))
+                continue;
+
+            var tokens = ParseLexiconValue(value);
+
+            if (tokens.Count == 0)
+                continue;
+
+            var isASCII = IsAllASCIIAlphaNumeric(key);
+            var firstChar = isASCII ?
+                                char.ToUpperInvariant(key[0]) :
+                                key[0];
+
+            if (!byFirstChar.TryGetValue(firstChar, out var list))
+            {
+                list                   = [];
+                byFirstChar[firstChar] = list;
+            }
+
+            list.Add(new LexiconEntry(key, [.. tokens], isASCII));
+        }
+
+        if (byFirstChar.Count == 0)
+            return null;
+
+        foreach (var list in byFirstChar.Values)
+            list.Sort((a, b) => b.Key.Length.CompareTo(a.Key.Length));
+
+        return new LexiconLookup(byFirstChar);
+    }
+
+    private static List<SyllableToken> ParseLexiconValue
+    (
+        string value
+    )
+    {
+        var tokens = new List<SyllableToken>();
+        var parts  = value.Split([' ', '\t', ',', '，'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        foreach (var part in parts)
+        {
+            if (TryParseNumberedPinyin(part, out var py, out var tone))
+                tokens.Add(new SyllableToken(py, tone, '\0', false));
+        }
+
+        return tokens;
+    }
+
+    private static bool TryParseNumberedPinyin
+    (
+        string     raw,
+        out string pinyin,
+        out int    tone
+    )
+    {
+        pinyin = string.Empty;
+        tone   = 5;
+
+        if (string.IsNullOrWhiteSpace(raw))
+            return false;
+
+        var trimmed = raw.Trim().ToLowerInvariant().Replace("ü", "v").Replace("u:", "v");
+        var last    = trimmed[^1];
+
+        if (last is >= '1' and <= '5')
+        {
+            tone    = last - '0';
+            trimmed = trimmed[..^1];
+        }
+
+        if (trimmed.Length == 0 || !LvdouSynthesizer.IsValidSyllable(trimmed))
+            return false;
+
+        pinyin = trimmed;
+        return true;
+    }
+
+    private static bool TryMatchLexicon
+    (
+        LexiconLookup?   lexicon,
+        string           sentence,
+        int              index,
+        out LexiconEntry matched
+    )
+    {
+        matched = default;
+
+        if (lexicon == null)
+            return false;
+
+        var c = sentence[index];
+
+        if (lexicon.ByFirstChar.TryGetValue(c, out var exactList) && TryMatchEntries(exactList, sentence, index, out matched))
+            return true;
+
+        var upper = char.ToUpperInvariant(c);
+
+        if (upper != c && lexicon.ByFirstChar.TryGetValue(upper, out var upperList))
+            return TryMatchEntries(upperList, sentence, index, out matched);
+
+        return false;
+    }
+
+    private static bool TryMatchEntries
+    (
+        List<LexiconEntry> entries,
+        string             sentence,
+        int                index,
+        out LexiconEntry   matched
+    )
+    {
+        foreach (var entry in entries)
+        {
+            var len = entry.Key.Length;
+
+            if (index + len > sentence.Length)
+                continue;
+
+            var comparison = entry.IsASCII ?
+                                 StringComparison.OrdinalIgnoreCase :
+                                 StringComparison.Ordinal;
+
+            if (!sentence.AsSpan(index, len).Equals(entry.Key.AsSpan(), comparison))
+                continue;
+
+            if (entry.IsASCII)
+            {
+                var leftBoundary  = index       == 0               || !IsASCIIAlpha(sentence[index - 1]);
+                var rightBoundary = index + len == sentence.Length || !IsASCIIAlpha(sentence[index + len]);
+
+                if (!leftBoundary || !rightBoundary)
+                    continue;
+            }
+
+            matched = entry;
+            return true;
+        }
+
+        matched = default;
+        return false;
+    }
+
     private static string ConvertSentence
     (
-        string sentence
+        string         sentence,
+        LexiconLookup? lexicon,
+        AnalysisState  state
     )
     {
         var syls      = new List<SyllableToken>(sentence.Length * 2);
@@ -119,15 +407,30 @@ public static class LvdouTextFrontend
 
         while (i < sentence.Length)
         {
+            if (TryMatchLexicon(lexicon, sentence, i, out var lexEntry))
+            {
+                syls.AddRange(lexEntry.Tokens);
+                i         += lexEntry.Key.Length;
+                lastIsTok =  true;
+                continue;
+            }
+
             var c = sentence[i];
+
+            if (c == ':' && lastIsTok && IsASCIIDigit(sentence, i + 1))
+            {
+                // Avoid splitting time tokens handled during ReadNumber
+                i++;
+                continue;
+            }
 
             var sep = c switch
             {
-                ' ' or '\t' or '\n' or '\r' or '\u3000'                     => -1,
-                '、' or '，' or ',' or '。' or '.' or '；' or ';' or '：' or ':' => 1,
-                '?' or '？'                                                  => 2,
-                '!' or '！'                                                  => 3,
-                _                                                           => 0
+                ' ' or '\t' or '\n' or '\r' or '\u3000'                                   => -1,
+                '、' or '，' or ',' or '。' or '.' or '；' or ';' or '：' or ':' or '—' or '·' => 1,
+                '?' or '？'                                                                => 2,
+                '!' or '！'                                                                => 3,
+                _                                                                         => 0
             };
 
             if (sep != 0)
@@ -144,23 +447,29 @@ public static class LvdouTextFrontend
                 continue;
             }
 
-            if (c is '-' or '－' && !lastIsTok && i + 1 < sentence.Length && IsAsciiDigit(sentence[i + 1]))
+            if (c is '+' or '-' && !lastIsTok && IsASCIIDigit(sentence, i + 1))
             {
-                syls.Add(new("fu", 4));
+                syls.Add
+                (
+                    c == '+' ?
+                        new SyllableToken("zheng", 4, '\0', false) :
+                        new SyllableToken("fu",    4, '\0', false)
+                );
                 i++;
                 c = sentence[i];
             }
 
-            if (IsAsciiDigit(c))
+            if (IsASCIIDigit(c))
             {
-                i         = ReadNumber(sentence, i, syls);
+                var afterLetter = i > 0 && IsASCIIAlpha(sentence[i - 1]);
+                i         = ReadStructuredNumber(sentence, i, afterLetter, syls);
                 lastIsTok = true;
                 continue;
             }
 
-            if (IsAsciiAlpha(c))
+            if (IsASCIIAlpha(c))
             {
-                i         = ReadAsciiWord(sentence, i, syls);
+                i         = ReadASCIIWord(sentence, i, syls, state);
                 lastIsTok = true;
                 continue;
             }
@@ -169,10 +478,10 @@ public static class LvdouTextFrontend
             {
                 var start = i;
 
-                while (i < sentence.Length && IsHanzi(sentence[i]))
+                while (i < sentence.Length && IsHanzi(sentence[i]) && !TryMatchLexicon(lexicon, sentence, i, out _))
                     i++;
 
-                ReadHanziSegment(sentence[start..i], syls);
+                ReadHanziSegment(sentence[start..i], syls, state);
                 lastIsTok = true;
                 continue;
             }
@@ -211,42 +520,145 @@ public static class LvdouTextFrontend
         return sb.ToString();
     }
 
-    private static int ReadNumber
+    private static int ReadStructuredNumber
     (
         string              s,
         int                 start,
+        bool                afterLetter,
         List<SyllableToken> outList
     )
     {
-        var j   = start;
-        var val = 0UL;
-
-        while (j < s.Length && IsAsciiDigit(s[j]))
+        // 日期 YYYY-MM-DD 或 YYYY/MM/DD
+        if (TryReadDate(s, start, out var dateEnd, out var yearStr, out var monthVal, out var dayVal))
         {
-            if (j - start < 12)
-                val = (val * 10UL) + (ulong)(s[j] - '0');
-
-            j++;
+            EmitDigits(yearStr, outList);
+            outList.Add(new SyllableToken("nian", 2, '年', false));
+            EmitIntMandarin(monthVal, false, outList);
+            outList.Add(new SyllableToken("yue", 4, '月', false));
+            EmitIntMandarin(dayVal, false, outList);
+            outList.Add(new SyllableToken("ri", 4, '日', false));
+            return dateEnd;
         }
 
-        var hasDot = j + 1     < s.Length && s[j] == '.' && IsAsciiDigit(s[j + 1]);
-        var isYear = j - start == 4       && !hasDot     && j < s.Length && s[j] == '年';
+        // 时间 HH:MM 或 HH:MM:SS
+        if (TryReadTime(s, start, out var timeEnd, out var hourVal, out var minVal, out var secVal))
+        {
+            EmitIntMandarin(hourVal, false, outList);
+            outList.Add(new SyllableToken("dian", 3, '点', false));
+
+            if (minVal == 0 && secVal < 0)
+                outList.Add(new SyllableToken("zheng", 3, '整', false));
+            else
+            {
+                if (minVal is > 0 and < 10)
+                    EmitDigit(0, false, outList);
+
+                EmitIntMandarin(minVal, false, outList);
+                outList.Add(new SyllableToken("fen", 1, '分', false));
+
+                if (secVal >= 0)
+                {
+                    if (secVal is > 0 and < 10)
+                        EmitDigit(0, false, outList);
+
+                    EmitIntMandarin((ulong)secVal, false, outList);
+                    outList.Add(new SyllableToken("miao", 3, '秒', false));
+                }
+            }
+
+            return timeEnd;
+        }
+
+        var end = start;
+
+        while (end < s.Length && IsASCIIDigit(s[end]))
+            end++;
+
+        // 版本号（多个点，如 1.1.2.0）
+        if (TryReadVersion(s, start, end, out var versionEnd))
+        {
+            var segStart = start;
+
+            for (var k = start; k <= versionEnd; k++)
+            {
+                if (k == versionEnd || s[k] == '.')
+                {
+                    var seg = s[segStart..k];
+
+                    if (seg.Length > 1 && seg[0] == '0')
+                        EmitDigits(seg, outList);
+                    else if (ulong.TryParse(seg, out var segVal))
+                        EmitIntMandarin(segVal, false, outList);
+
+                    if (k < versionEnd)
+                        outList.Add(new SyllableToken("dian", 3, '点', false));
+
+                    segStart = k + 1;
+                }
+            }
+
+            return versionEnd;
+        }
+
+        // 范围 N-M 或 N~M
+        if (end + 1 < s.Length && s[end] is '-' or '~' && IsASCIIDigit(s[end + 1]))
+        {
+            var rightEnd = end + 1;
+
+            while (rightEnd < s.Length && IsASCIIDigit(s[rightEnd]))
+                rightEnd++;
+
+            var leftStr  = s[start..end];
+            var rightStr = s[(end + 1)..rightEnd];
+
+            if (ulong.TryParse(leftStr, out var leftVal) && ulong.TryParse(rightStr, out var rightVal))
+            {
+                EmitIntMandarin(leftVal, !afterLetter, outList);
+                outList.Add(new SyllableToken("dao", 4, '到', false));
+                EmitIntMandarin(rightVal, !afterLetter, outList);
+                return rightEnd;
+            }
+        }
+
+        // 分数 A/B
+        if (end + 1 < s.Length && s[end] == '/' && IsASCIIDigit(s[end + 1]))
+        {
+            var denEnd = end + 1;
+
+            while (denEnd < s.Length && IsASCIIDigit(s[denEnd]))
+                denEnd++;
+
+            if (denEnd - (end + 1) <= 6                           &&
+                end    - start     <= 6                           &&
+                ulong.TryParse(s[start..end],        out var num) &&
+                ulong.TryParse(s[(end + 1)..denEnd], out var den) &&
+                den > 0)
+            {
+                EmitIntMandarin(den, false, outList);
+                outList.Add(new SyllableToken("fen", 1, '分', false));
+                outList.Add(new SyllableToken("zhi", 1, '之', false));
+                EmitIntMandarin(num, false, outList);
+                return denEnd;
+            }
+        }
+
+        var numStr = s[start..end];
+        var hasDot = end + 1       < s.Length && s[end] == '.' && IsASCIIDigit(s[end + 1]);
+        var isYear = numStr.Length == 4       && !hasDot       && end < s.Length && s[end] == '年';
 
         if (isYear)
         {
-            for (var k = start; k < j; k++)
-                EmitDigit(s[k] - '0', outList);
-
-            return j;
+            EmitDigits(numStr, outList);
+            return end;
         }
 
-        var pctPos = j;
+        var pctPos = end;
 
         if (hasDot)
         {
-            pctPos = j + 1;
+            pctPos = end + 1;
 
-            while (pctPos < s.Length && IsAsciiDigit(s[pctPos]))
+            while (pctPos < s.Length && IsASCIIDigit(s[pctPos]))
                 pctPos++;
         }
 
@@ -254,48 +666,181 @@ public static class LvdouTextFrontend
 
         if (isPct)
         {
-            outList.Add(new("bai", 3));
-            outList.Add(new("fen", 1));
-            outList.Add(new("zhi", 1));
+            outList.Add(new SyllableToken("bai", 3, '百', false));
+            outList.Add(new SyllableToken("fen", 1, '分', false));
+            outList.Add(new SyllableToken("zhi", 1, '之', false));
         }
 
-        if (j - start <= 12)
-            EmitIntMandarin(val, outList);
+        var leadingZero = numStr.Length > 1 && numStr[0] == '0';
+
+        if (leadingZero || numStr.Length > 12 || !ulong.TryParse(numStr, out var intVal))
+            EmitDigits(numStr, outList);
         else
-        {
-            for (var k = start; k < j; k++)
-                EmitDigit(s[k] - '0', outList);
-        }
+            EmitIntMandarin(intVal, !afterLetter && !isPct, outList);
 
         if (hasDot)
         {
-            outList.Add(new("dian", 3));
-            var k = j + 1;
-
-            while (k < s.Length && IsAsciiDigit(s[k]))
-            {
-                EmitDigit(s[k] - '0', outList);
-                k++;
-            }
-
-            j = k;
+            outList.Add(new SyllableToken("dian", 3, '点', false));
+            EmitDigits(s[(end + 1)..pctPos], outList);
+            end = pctPos;
         }
 
         return isPct ?
                    pctPos + 1 :
-                   j;
+                   end;
     }
 
-    private static int ReadAsciiWord
+    private static bool TryReadDate
+    (
+        string     s,
+        int        start,
+        out int    end,
+        out string year,
+        out ulong  month,
+        out ulong  day
+    )
+    {
+        end   = start;
+        year  = string.Empty;
+        month = 0;
+        day   = 0;
+
+        if (start + 7 >= s.Length)
+            return false;
+
+        if (!IsASCIIDigit(s[start]) || !IsASCIIDigit(s[start + 1]) || !IsASCIIDigit(s[start + 2]) || !IsASCIIDigit(s[start + 3]))
+            return false;
+
+        var sep = s[start + 4];
+
+        if (sep is not ('-' or '/'))
+            return false;
+
+        var mStart = start + 5;
+        var mEnd   = mStart;
+
+        while (mEnd < s.Length && IsASCIIDigit(s[mEnd]))
+            mEnd++;
+
+        if (mEnd - mStart is < 1 or > 2 || mEnd >= s.Length || s[mEnd] != sep)
+            return false;
+
+        var dStart = mEnd + 1;
+        var dEnd   = dStart;
+
+        while (dEnd < s.Length && IsASCIIDigit(s[dEnd]))
+            dEnd++;
+
+        if (dEnd - dStart is < 1 or > 2)
+            return false;
+
+        if (!ulong.TryParse(s[mStart..mEnd], out month) || month is 0 or > 12)
+            return false;
+
+        if (!ulong.TryParse(s[dStart..dEnd], out day) || day is 0 or > 31)
+            return false;
+
+        year = s[start..(start + 4)];
+        end  = dEnd;
+        return true;
+    }
+
+    private static bool TryReadTime
+    (
+        string    s,
+        int       start,
+        out int   end,
+        out ulong hour,
+        out ulong minute,
+        out int   second
+    )
+    {
+        end    = start;
+        hour   = 0;
+        minute = 0;
+        second = -1;
+
+        var hEnd = start;
+
+        while (hEnd < s.Length && IsASCIIDigit(s[hEnd]))
+            hEnd++;
+
+        if (hEnd - start is < 1 or > 2 || hEnd + 2 >= s.Length || s[hEnd] != ':')
+            return false;
+
+        var mStart = hEnd + 1;
+        var mEnd   = mStart;
+
+        while (mEnd < s.Length && IsASCIIDigit(s[mEnd]))
+            mEnd++;
+
+        if (mEnd - mStart != 2)
+            return false;
+
+        if (!ulong.TryParse(s[start..hEnd], out hour) || hour > 23)
+            return false;
+
+        if (!ulong.TryParse(s[mStart..mEnd], out minute) || minute > 59)
+            return false;
+
+        end = mEnd;
+
+        if (mEnd + 2 < s.Length && s[mEnd] == ':' && IsASCIIDigit(s[mEnd + 1]) && IsASCIIDigit(s[mEnd + 2]))
+        {
+            var sEnd = mEnd + 1;
+
+            while (sEnd < s.Length && IsASCIIDigit(s[sEnd]))
+                sEnd++;
+
+            if (sEnd - (mEnd + 1) == 2 && int.TryParse(s[(mEnd + 1)..sEnd], out var sec) && sec <= 59)
+            {
+                second = sec;
+                end    = sEnd;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool TryReadVersion
+    (
+        string  s,
+        int     start,
+        int     firstEnd,
+        out int end
+    )
+    {
+        end = start;
+        var dots = 0;
+        var pos  = firstEnd;
+
+        while (pos + 1 < s.Length && s[pos] == '.' && IsASCIIDigit(s[pos + 1]))
+        {
+            dots++;
+            pos++;
+
+            while (pos < s.Length && IsASCIIDigit(s[pos]))
+                pos++;
+        }
+
+        if (dots < 2)
+            return false;
+
+        end = pos;
+        return true;
+    }
+
+    private static int ReadASCIIWord
     (
         string              s,
         int                 start,
-        List<SyllableToken> outList
+        List<SyllableToken> outList,
+        AnalysisState       state
     )
     {
         var end = start;
 
-        while (end < s.Length && IsAsciiAlpha(s[end]))
+        while (end < s.Length && IsASCIIAlpha(s[end]))
             end++;
 
         var word = s[start..end];
@@ -306,12 +851,16 @@ public static class LvdouTextFrontend
             return end;
         }
 
-        var limit = Math.Min(end, start + 8);
+        state.HasUnmappedASCIIWord = true;
+
+        var limit = Math.Min(end, start + MAX_SPELLED_LETTERS);
+
+        if (end - start > MAX_SPELLED_LETTERS)
+            state.Warnings.Add($"英文词“{word}”超过{MAX_SPELLED_LETTERS}个字母, 仅拼读前{MAX_SPELLED_LETTERS}位");
 
         for (var i = start; i < limit; i++)
         {
-            var upper = char.ToUpperInvariant(s[i]);
-            var idx   = upper - 'A';
+            var idx = char.ToUpperInvariant(s[i]) - 'A';
 
             if ((uint)idx < (uint)LetterMap.Length)
                 outList.AddRange(LetterMap[idx]);
@@ -323,16 +872,166 @@ public static class LvdouTextFrontend
     private static void ReadHanziSegment
     (
         string              segment,
-        List<SyllableToken> outList
+        List<SyllableToken> outList,
+        AnalysisState       state
     )
     {
+        var g2p        = G2PModel.Value;
         var pinyinList = WordsHelper.GetPinyinList(segment, true);
+        var len        = segment.Length;
 
-        foreach (var raw in pinyinList)
+        for (var i = 0; i < len; i++)
         {
-            if (TryParseMarkedPinyin(raw, out var pinyin, out var tone))
-                outList.Add(new(pinyin, tone));
+            var ch = segment[i];
+
+            // 处理常见白名单儿化词合并
+            if (ch == '儿' && i > 0 && outList.Count > 0 && IsErhuaWord(segment, i))
+            {
+                var prev = outList[^1];
+
+                if (!prev.Pinyin.EndsWith('r') && prev.Pinyin != "er")
+                {
+                    outList[^1] = prev with { Pinyin = prev.Pinyin + "r" };
+                    continue;
+                }
+            }
+
+            var prevCp = i > 0 ?
+                             segment[i - 1] :
+                             0u;
+            var nextCp = i + 1 < len ?
+                             segment[i + 1] :
+                             0u;
+
+            var zFound = g2p.TryLookup(ch, prevCp, nextCp, out var zPy, out var zTone, out var zOverridden);
+
+            var tgRaw = i < pinyinList.Length ?
+                            pinyinList[i] :
+                            string.Empty;
+            var tgFound = TryParseMarkedPinyin(tgRaw, out var tgPy, out var tgTone);
+
+            var singleDefault      = GetSingleCharDefaultPinyin(ch);
+            var tgPhraseOverridden = tgFound && !string.IsNullOrEmpty(singleDefault) && !string.Equals(tgRaw, singleDefault, StringComparison.Ordinal);
+
+            string chosenPy;
+            int    chosenTone;
+
+            if (!zFound)
+            {
+                if (tgFound)
+                {
+                    chosenPy   = tgPy;
+                    chosenTone = tgTone;
+                }
+                else
+                {
+                    state.Warnings.Add($"无法识别汉字“{ch}”的读音");
+                    continue;
+                }
+            }
+            else if (ch == '地')
+            {
+                if (zOverridden)
+                {
+                    chosenPy   = zPy;
+                    chosenTone = zTone;
+                }
+                else if (i >= 2 && segment[i - 1] == segment[i - 2])
+                {
+                    chosenPy   = "de";
+                    chosenTone = 5;
+                }
+                else if (IsDiNounContext(segment, i) || i == len - 1)
+                {
+                    chosenPy   = "di";
+                    chosenTone = 4;
+                }
+                else
+                {
+                    chosenPy   = "de";
+                    chosenTone = 5;
+                }
+            }
+            else if (zOverridden || !tgPhraseOverridden)
+            {
+                chosenPy   = zPy;
+                chosenTone = zTone;
+            }
+            else
+            {
+                chosenPy   = tgPy;
+                chosenTone = tgTone;
+            }
+
+            if (string.Equals(chosenPy, "r", StringComparison.Ordinal))
+            {
+                chosenPy   = "er";
+                chosenTone = 5;
+            }
+
+            outList.Add(new SyllableToken(chosenPy, chosenTone, ch, true));
         }
+    }
+
+    private static string GetSingleCharDefaultPinyin
+    (
+        char ch
+    ) =>
+        SingleCharCache.GetOrAdd
+        (
+            ch,
+            static c =>
+            {
+                var list = WordsHelper.GetPinyinList(c.ToString(), true);
+                return list.Length > 0 ?
+                           list[0] :
+                           string.Empty;
+            }
+        );
+
+    private static bool IsDiNounContext
+    (
+        string segment,
+        int    index
+    )
+    {
+        if (index > 0)
+        {
+            var leftWord = segment.Substring(index - 1, 2);
+
+            if (DiNounWords.Contains(leftWord))
+                return true;
+        }
+
+        if (index + 1 < segment.Length)
+        {
+            var rightWord = segment.Substring(index, 2);
+
+            if (DiNounWords.Contains(rightWord))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsErhuaWord
+    (
+        string segment,
+        int    erIndex
+    )
+    {
+        foreach (var word in ErhuaWords)
+        {
+            var start = erIndex - (word.Length - 1);
+
+            if (start < 0 || start + word.Length > segment.Length)
+                continue;
+
+            if (segment.AsSpan(start, word.Length).Equals(word.AsSpan(), StringComparison.Ordinal))
+                return true;
+        }
+
+        return false;
     }
 
     private static bool TryParseMarkedPinyin
@@ -389,38 +1088,42 @@ public static class LvdouTextFrontend
         {
             var cur = syls[k];
 
-            if (cur.Sep != 0 || k + 1 >= syls.Count)
+            if (!cur.AllowSandhi || cur.Sep != 0 || k + 1 >= syls.Count)
                 continue;
 
             var next = syls[k + 1];
 
             switch (cur)
             {
-                case { Pinyin: "yi", Tone: 1 }:
+                case { SourceChar: '一', Tone: 1 }:
                 {
-                    if (k > 0 && syls[k - 1].Pinyin == "di")
+                    if (k > 0 && YiNoSandhiPrevChars.Contains(syls[k - 1].SourceChar))
                         continue;
 
-                    if (k + 2 < syls.Count && next.Pinyin == "er" && syls[k + 2].Pinyin == "san")
+                    if (YiNoSandhiNextChars.Contains(next.SourceChar))
                         continue;
 
-                    var newTone = k > 0 && syls[k - 1].Pinyin == next.Pinyin ?
-                                      5 :
-                                      next.Tone switch
-                                      {
-                                          4             => 2,
-                                          >= 1 and <= 3 => 4,
-                                          _             => cur.Tone
-                                      };
+                    if (k > 0 && syls[k - 1].SourceChar != '\0' && syls[k - 1].SourceChar == next.SourceChar)
+                    {
+                        syls[k] = cur with { Tone = 5 };
+                        continue;
+                    }
+
+                    var newTone = next.Tone switch
+                    {
+                        4             => 2,
+                        >= 1 and <= 3 => 4,
+                        _             => cur.Tone
+                    };
 
                     if (newTone != cur.Tone)
                         syls[k] = cur with { Tone = newTone };
 
                     break;
                 }
-                case { Pinyin: "bu", Tone: 4 }:
+                case { SourceChar: '不', Tone: 4 }:
                 {
-                    if (k > 0 && syls[k - 1].Pinyin == next.Pinyin)
+                    if (k > 0 && syls[k - 1].SourceChar != '\0' && syls[k - 1].SourceChar == next.SourceChar)
                         syls[k] = cur with { Tone = 5 };
                     else if (next.Tone == 4)
                         syls[k] = cur with { Tone = 2 };
@@ -444,10 +1147,7 @@ public static class LvdouTextFrontend
             }
 
             if (j - k >= 2)
-            {
-                for (var m = k; m < j - 1; m++)
-                    syls[m] = syls[m] with { Tone = 2 };
-            }
+                ApplyThirdToneRun(syls, k, j - k);
 
             k = j == k ?
                     k + 1 :
@@ -455,25 +1155,63 @@ public static class LvdouTextFrontend
         }
     }
 
+    private static void ApplyThirdToneRun
+    (
+        List<SyllableToken> syls,
+        int                 start,
+        int                 length
+    )
+    {
+        switch (length)
+        {
+            case <= 1:
+                return;
+            case 2:
+                syls[start] = syls[start] with { Tone = 2 };
+                return;
+            case 3:
+                syls[start]     = syls[start] with { Tone = 2 };
+                syls[start + 1] = syls[start + 1] with { Tone = 2 };
+                return;
+            default:
+                // 长三声串按双字音步切分（如 4 字 -> 2 3 2 3）
+                syls[start] = syls[start] with { Tone = 2 };
+                ApplyThirdToneRun(syls, start + 2, length - 2);
+                return;
+        }
+    }
+
+    private static void EmitDigits
+    (
+        string              digits,
+        List<SyllableToken> outList
+    )
+    {
+        foreach (var ch in digits)
+            EmitDigit(ch - '0', false, outList);
+    }
+
     private static void EmitDigit
     (
         int                 digit,
+        bool                allowSandhi,
         List<SyllableToken> outList
     )
     {
         if ((uint)digit < (uint)DigitTokens.Length)
-            outList.Add(DigitTokens[digit]);
+            outList.Add(DigitTokens[digit] with { AllowSandhi = allowSandhi });
     }
 
     private static void EmitIntMandarin
     (
         ulong               n,
+        bool                allowSandhi,
         List<SyllableToken> outList
     )
     {
         if (n == 0)
         {
-            EmitDigit(0, outList);
+            EmitDigit(0, allowSandhi, outList);
             return;
         }
 
@@ -482,31 +1220,31 @@ public static class LvdouTextFrontend
         if (n >= 100000000UL)
         {
             Emit4(n / 100000000UL, false);
-            outList.Add(new("yi", 4));
+            outList.Add(new SyllableToken("yi", 4, '亿', false));
             n %= 100000000UL;
 
             if (n is > 0 and < 10000000UL)
-                EmitDigit(0, outList);
+                EmitDigit(0, false, outList);
         }
 
         if (n >= 10000UL)
         {
             Emit4(n / 10000UL, false);
-            outList.Add(new("wan", 4));
+            outList.Add(new SyllableToken("wan", 4, '万', false));
             n %= 10000UL;
 
             if (n is > 0 and < 1000UL)
-                EmitDigit(0, outList);
+                EmitDigit(0, false, outList);
         }
 
         if (n > 0)
         {
             if (n is >= 10 and <= 19 && outList.Count == numStart)
             {
-                outList.Add(new("shi", 2));
+                outList.Add(new SyllableToken("shi", 2, '十', false));
 
                 if (n > 10)
-                    EmitDigit((int)(n - 10), outList);
+                    EmitDigit((int)(n - 10), false, outList);
             }
             else
                 Emit4(n, false);
@@ -523,9 +1261,10 @@ public static class LvdouTextFrontend
             var segStart = outList.Count;
             var needZero = leadZero;
 
-            ReadOnlySpan<ulong> units = [1000, 100, 10, 1];
-            string[]            uPy   = ["qian", "bai", "shi", string.Empty];
-            byte[]              uTone = [1, 3, 2, 0];
+            ReadOnlySpan<ulong> units  = [1000, 100, 10, 1];
+            string[]            uPy    = ["qian", "bai", "shi", string.Empty];
+            char[]              uChars = ['千', '百', '十', '\0'];
+            byte[]              uTone  = [1, 3, 2, 0];
 
             for (var i = 0; i < 4; i++)
             {
@@ -536,15 +1275,15 @@ public static class LvdouTextFrontend
                 {
                     if (needZero)
                     {
-                        EmitDigit(0, outList);
+                        EmitDigit(0, false, outList);
                         needZero = false;
                     }
 
                     if (!(i == 2 && q == 1 && !leadZero && outList.Count == numStart))
-                        EmitDigit((int)q, outList);
+                        EmitDigit((int)q, allowSandhi && i < 3, outList);
 
                     if (uTone[i] != 0)
-                        outList.Add(new(uPy[i], uTone[i]));
+                        outList.Add(new SyllableToken(uPy[i], uTone[i], uChars[i], false));
                 }
                 else
                     needZero = outList.Count > segStart;
@@ -552,67 +1291,145 @@ public static class LvdouTextFrontend
         }
     }
 
-    private static bool IsAsciiDigit
+    private static bool IsControlChar
+    (
+        char c
+    ) =>
+        (c < 0x20 && c is not ('\n' or '\r' or '\t')) || c is '\u200B' or '\u200C' or '\u200D' or '\uFEFF';
+
+    private static bool IsASCIIDigit
     (
         char c
     ) =>
         c is >= '0' and <= '9';
 
-    private static bool IsAsciiAlpha
+    private static bool IsASCIIDigit
+    (
+        string s,
+        int    index
+    ) =>
+        index >= 0 && index < s.Length && IsASCIIDigit(s[index]);
+
+    private static bool IsASCIIAlpha
     (
         char c
     ) =>
         c is >= 'A' and <= 'Z' or >= 'a' and <= 'z';
 
+    private static bool IsAllASCIIAlphaNumeric
+    (
+        string s
+    )
+    {
+        foreach (var c in s)
+        {
+            if (!IsASCIIAlpha(c) && !IsASCIIDigit(c))
+                return false;
+        }
+
+        return true;
+    }
+
     private static bool IsHanzi
     (
         char c
     ) =>
-        c is >= '\u3400' and <= '\u9FD5';
+        c is >= '\u3400' and <= '\u4DBF' or >= '\u4E00' and <= '\u9FFF' or >= '\uF900' and <= '\uFAFF';
+
+    private static bool IsSupplementaryHanzi
+    (
+        int codePoint
+    ) =>
+        codePoint is >= 0x20000 and <= 0x323AF;
+
+    private static bool IsNonChineseScript
+    (
+        char c
+    ) =>
+        c is >= '\u3040' and <= '\u30FF' or >= '\uAC00' and <= '\uD7AF' or >= '\u1100' and <= '\u11FF' or >= '\u3130' and <= '\u318F';
 
     private readonly record struct SyllableToken
     (
         string Pinyin,
         int    Tone,
+        char   SourceChar,
+        bool   AllowSandhi,
         int    Sep = 0
     );
 
+    private readonly record struct LexiconEntry
+    (
+        string          Key,
+        SyllableToken[] Tokens,
+        bool            IsASCII
+    );
+
+    private sealed class LexiconLookup
+    (
+        Dictionary<char, List<LexiconEntry>> byFirstChar
+    )
+    {
+        public Dictionary<char, List<LexiconEntry>> ByFirstChar { get; } = byFirstChar;
+    }
+
+    private sealed class AnalysisState
+    {
+        public bool HasHanzi { get; set; }
+
+        public bool HasNonChineseScript { get; set; }
+
+        public bool HasUnmappedASCIIWord { get; set; }
+
+        public List<string> Warnings { get; } = [];
+    }
+
     #region 常量
+
+    private const int MAX_SENTENCE_LENGTH = 48;
+    private const int MAX_SPELLED_LETTERS = 8;
 
     private static readonly SyllableToken[] DigitTokens =
     [
-        new("ling", 2), new("yi", 1), new("er", 4), new("san", 1), new("si", 4),
-        new("wu", 3), new("liu", 4), new("qi", 1), new("ba", 1), new("jiu", 3)
+        new("ling", 2, '零', false),
+        new("yi", 1, '一', true),
+        new("er", 4, '二', false),
+        new("san", 1, '三', false),
+        new("si", 4, '四', false),
+        new("wu", 3, '五', false),
+        new("liu", 4, '六', false),
+        new("qi", 1, '七', false),
+        new("ba", 1, '八', false),
+        new("jiu", 3, '九', false)
     ];
 
     private static readonly SyllableToken[][] LetterMap =
     [
-        [new("ei", 1)],
-        [new("bi", 4)],
-        [new("xi", 1)],
-        [new("di", 4)],
-        [new("yi", 4)],
-        [new("ai", 4), new("fu", 5)],
-        [new("ji", 4)],
-        [new("ei", 1), new("chi", 5)],
-        [new("ai", 4)],
-        [new("zhei", 4)],
-        [new("kei", 1)],
-        [new("ai", 4), new("er", 5)],
-        [new("ai", 4), new("mu", 5)],
-        [new("en", 1)],
-        [new("ou", 1)],
-        [new("pi", 4)],
-        [new("qiu", 1)],
-        [new("a", 4), new("er", 5)],
-        [new("ai", 4), new("si", 5)],
-        [new("ti", 4)],
-        [new("you", 1)],
-        [new("wei", 4)],
-        [new("da", 4), new("bu", 5)],
-        [new("ai", 4), new("ke", 5)],
-        [new("wai", 1)],
-        [new("zei", 4)]
+        [new("ei", 1, '\0', false)],
+        [new("bi", 4, '\0', false)],
+        [new("xi", 1, '\0', false)],
+        [new("di", 4, '\0', false)],
+        [new("yi", 4, '\0', false)],
+        [new("ai", 4, '\0', false), new("fu", 5, '\0', false)],
+        [new("ji", 4, '\0', false)],
+        [new("ei", 1, '\0', false), new("chi", 5, '\0', false)],
+        [new("ai", 4, '\0', false)],
+        [new("zhei", 4, '\0', false)],
+        [new("kei", 1, '\0', false)],
+        [new("ai", 4, '\0', false), new("er", 5, '\0', false)],
+        [new("ai", 4, '\0', false), new("mu", 5, '\0', false)],
+        [new("en", 1, '\0', false)],
+        [new("ou", 1, '\0', false)],
+        [new("pi", 4, '\0', false)],
+        [new("qiu", 1, '\0', false)],
+        [new("a", 4, '\0', false), new("er", 5, '\0', false)],
+        [new("ai", 4, '\0', false), new("si", 5, '\0', false)],
+        [new("ti", 4, '\0', false)],
+        [new("you", 1, '\0', false)],
+        [new("wei", 4, '\0', false)],
+        [new("da", 4, '\0', false), new("bu", 5, '\0', false)],
+        [new("ai", 4, '\0', false), new("ke", 5, '\0', false)],
+        [new("wai", 1, '\0', false)],
+        [new("zei", 4, '\0', false)]
     ];
 
     private static readonly FrozenDictionary<char, (char BaseChar, int Tone)> ToneCharMap =
@@ -628,103 +1445,80 @@ public static class LvdouTextFrontend
             ['ê'] = ('e', 5)
         }.ToFrozenDictionary();
 
+    private static readonly FrozenSet<char> YiNoSandhiPrevChars =
+        new[] { '第', '初', '唯', '统', '单', '十', '百', '千', '万', '亿', '零', '二', '三', '四', '五', '六', '七', '八', '九' }.ToFrozenSet();
+
+    private static readonly FrozenSet<char> YiNoSandhiNextChars =
+        new[] { '二', '月', '日', '号', '年', '级', '楼', '层', '区', '队', '组', '班', '运' }.ToFrozenSet();
+
+    private static readonly FrozenSet<string> DiNounWords = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "场地", "原地", "落地", "倒地", "基地", "营地", "阵地", "领地", "圣地", "禁地",
+        "墓地", "战地", "高地", "平地", "空地", "草地", "雪地", "冰地", "沙地", "湿地",
+        "山地", "盆地", "田地", "境地", "余地", "质地", "当地", "本地", "异地", "外地",
+        "内地", "各地", "实地", "就地", "遍地", "满地", "随地", "着地", "触地", "扫地",
+        "占地", "土地", "陆地", "大地", "天地", "绝地", "死地", "险地", "要地", "腹地",
+        "洼地", "谷地", "林地", "荒地", "绿地", "驻地", "属地", "封地", "耕地", "农地",
+        "园地", "工地", "宅地", "用地", "宝地", "福地", "胜地", "故地", "旧地", "秘地",
+        "极地", "野地", "产地", "源地",
+        "地火", "地脉", "地雷", "地图", "地形", "地点", "地址", "地域", "地带", "地界",
+        "地步", "地段", "地基", "地标", "地道", "地铁", "地毯", "地动", "地震", "地板",
+        "地砖", "地牢", "地宫", "地狱", "地下", "地上", "地表", "地底", "地心", "地盘",
+        "地位", "地区", "地方", "地球", "地面", "地壳", "地核", "地层", "地势", "地貌",
+        "地理", "地质", "地产", "地租", "地税", "地主", "地痞", "地霸", "地头", "地保",
+        "地仙", "地灵", "地府", "地煞", "地裂", "地陷", "地崩", "地刺", "地涌", "地爆",
+        "地坪", "地窖", "地穴", "地洞", "地沟", "地坑", "地缝", "地隙", "地鼠", "地龙",
+        "地精", "地摊", "地铺", "地膜"
+    }.ToFrozenSet(StringComparer.Ordinal);
+
+    private static readonly string[] ErhuaWords =
+    [
+        "一点儿", "一会儿", "哪儿", "这儿", "那儿", "玩儿", "花儿", "事儿",
+        "味儿", "劲儿", "画儿", "伴儿", "块儿", "边儿"
+    ];
+
     private static readonly FrozenDictionary<string, SyllableToken[]> WordMap =
         new Dictionary<string, SyllableToken[]>(StringComparer.OrdinalIgnoreCase)
         {
-            // 职能与通用缩写
-            ["MT"]  = [new("ai", 4), new("mu", 5), new("ti", 4)],
-            ["ST"]  = [new("ai", 4), new("si", 5), new("ti", 4)],
-            ["OT"]  = [new("ou", 1), new("ti", 4)],
-            ["DPS"] = [new("di", 4), new("pi", 4), new("ai", 4), new("si", 5)],
-            ["AOE"] = [new("ei", 1), new("ou", 1), new("yi", 4)],
-            ["DOT"] = [new("di", 4), new("ou", 1), new("ti", 4)],
-            ["HOT"] = [new("ei", 1), new("chi", 5), new("ou", 1), new("ti", 4)],
-            ["CD"]  = [new("xi", 1), new("di", 4)],
-            ["GCD"] = [new("ji", 4), new("xi", 1), new("di", 4)],
-            ["LB"]  = [new("ai", 4), new("er", 5), new("bi", 4)],
-            ["HP"]  = [new("ei", 1), new("chi", 5), new("pi", 4)],
-            ["MP"]  = [new("ai", 4), new("mu", 5), new("pi", 4)],
-            ["TP"]  = [new("ti", 4), new("pi", 4)],
-            ["KB"]  = [new("kei", 1), new("bi", 4)],
-            ["KO"]  = [new("kei", 1), new("ou", 1)],
-            ["GG"]  = [new("ji", 4), new("ji", 4)],
-            ["AFK"] = [new("ei", 1), new("ai", 4), new("fu", 5), new("kei", 1)],
-            ["NPC"] = [new("en", 1), new("pi", 4), new("xi", 1)],
-            ["PVP"] = [new("pi", 4), new("wei", 4), new("pi", 4)],
-            ["PVE"] = [new("pi", 4), new("wei", 4), new("yi", 4)],
-            ["TTS"] = [new("ti", 4), new("ti", 4), new("ai", 4), new("si", 5)],
-            ["ACT"] = [new("ei", 1), new("xi", 1), new("ti", 4)],
-            ["EX"]  = [new("yi", 4), new("ai", 4), new("ke", 5)],
-            ["OK"]  = [new("ou", 1), new("kei", 1)],
-
-            // 战斗高频词
-            ["BOSS"]      = [new("bo", 1), new("si", 5)],
-            ["BUFF"]      = [new("ba", 1), new("fu", 5)],
-            ["DEBUFF"]    = [new("di", 4), new("ba", 1), new("fu", 5)],
-            ["TANK"]      = [new("tan", 3), new("ke", 4)],
-            ["HEAL"]      = [new("xi", 1), new("er", 5)],
-            ["HEALER"]    = [new("nai", 3), new("ma", 1)],
-            ["ADD"]       = [new("ai", 4), new("de", 5)],
-            ["ADDS"]      = [new("ai", 4), new("de", 5), new("si", 5)],
-            ["CAST"]      = [new("du", 2), new("tiao", 2)],
-            ["PHASE"]     = [new("jie", 1), new("duan", 4)],
-            ["MARKER"]    = [new("biao", 1), new("dian", 3)],
-            ["TOWER"]     = [new("cai", 3), new("ta", 3)],
-            ["TETHER"]    = [new("lian", 2), new("xian", 4)],
-            ["FLARE"]     = [new("he", 2), new("bao", 4)],
-            ["GAZE"]      = [new("bei", 4), new("dui", 4)],
-            ["KNOCKBACK"] = [new("ji", 1), new("tui", 4)],
-            ["WIPE"]      = [new("tuan", 2), new("mie", 4)],
-            ["CLEAR"]     = [new("tong", 1), new("guan", 1)],
-            ["READY"]     = [new("zhun", 3), new("bei", 4)],
-            ["CHECK"]     = [new("que", 4), new("ren", 4)],
-            ["PULL"]      = [new("kai", 1), new("guai", 4)],
-            ["RESET"]     = [new("chong", 2), new("zhi", 4)],
-            ["SKIP"]      = [new("tiao", 4), new("guo", 4)],
-            ["PROC"]      = [new("chu", 4), new("fa", 1)],
-            ["CRIT"]      = [new("bao", 4), new("ji", 1)],
-            ["INVULN"]    = [new("wu", 2), new("di", 2)],
-            ["MIT"]       = [new("jian", 3), new("shang", 1)],
-            ["RAID"]      = [new("tuan", 2), new("ben", 3)],
-            ["PARTY"]     = [new("xiao", 3), new("dui", 4)],
-            ["ALLIANCE"]  = [new("tuan", 2), new("dui", 4)],
-            ["ULTIMATE"]  = [new("jue", 2), new("ben", 3)],
-            ["SAVAGE"]    = [new("ling", 2), new("shi", 4)],
-            ["EXTREME"]   = [new("ji", 2), new("shen", 2)],
-            ["NORMAL"]    = [new("pu", 3), new("tong", 1)],
-            ["GO"]        = [new("zou", 3)],
-            ["STOP"]      = [new("ting", 2)],
-            ["OUT"]       = [new("chu", 1), new("qu", 4)],
-            ["IN"]        = [new("jin", 4), new("lai", 2)],
-            ["LEFT"]      = [new("zuo", 3)],
-            ["RIGHT"]     = [new("you", 4)],
-            ["SAFE"]      = [new("an", 1), new("quan", 2)],
-            ["STACK"]     = [new("fen", 1), new("tan", 1)],
-            ["SPREAD"]    = [new("fen", 1), new("san", 4)],
-
-            // FF14 全职业缩写
-            ["PLD"] = [new("qi", 2), new("shi", 4)],
-            ["WAR"] = [new("zhan", 4), new("shi", 4)],
-            ["DRK"] = [new("an", 4), new("qi", 2)],
-            ["GNB"] = [new("jue", 2), new("qiang", 1)],
-            ["WHM"] = [new("bai", 2), new("mo", 2)],
-            ["SCH"] = [new("xue", 2), new("zhe", 3)],
-            ["AST"] = [new("zhan", 1), new("xing", 1)],
-            ["SGE"] = [new("xian", 2), new("zhe", 3)],
-            ["MNK"] = [new("wu", 3), new("seng", 1)],
-            ["DRG"] = [new("long", 2), new("qi", 2)],
-            ["NIN"] = [new("ren", 3), new("zhe", 3)],
-            ["SAM"] = [new("wu", 3), new("shi", 4)],
-            ["RPR"] = [new("lian", 2), new("dao", 1)],
-            ["VPR"] = [new("kui", 2), new("she", 2)],
-            ["BRD"] = [new("shi", 1), new("ren", 2)],
-            ["MCH"] = [new("ji", 1), new("gong", 1)],
-            ["DNC"] = [new("wu", 3), new("zhe", 3)],
-            ["BLM"] = [new("hei", 1), new("mo", 2)],
-            ["SMN"] = [new("zhao", 4), new("huan", 4)],
-            ["RDM"] = [new("chi", 4), new("mo", 2)],
-            ["PCT"] = [new("hua", 4), new("jia", 1)],
-            ["BLU"] = [new("qing", 1), new("mo", 2)]
+            ["TTS"]  = [new("ti", 4, '\0', false), new("ti", 4, '\0', false), new("ai", 4, '\0', false), new("si", 5, '\0', false)],
+            ["AI"]   = [new("ei", 1, '\0', false), new("ai", 4, '\0', false)],
+            ["OK"]   = [new("ou", 1, '\0', false), new("kei", 1, '\0', false)],
+            ["KB"]   = [new("kei", 1, '\0', false), new("bi", 4, '\0', false)],
+            ["MB"]   = [new("zhao", 4, '\0', false)],
+            ["GB"]   = [new("ji", 4, '\0', false)],
+            ["TB"]   = [new("ti", 4, '\0', false), new("bi", 4, '\0', false)],
+            ["HZ"]   = [new("he", 4, '\0', false), new("zi", 1, '\0', false)],
+            ["CPU"]  = [new("xi", 1, '\0', false), new("pi", 4, '\0', false), new("you", 1, '\0', false)],
+            ["GPU"]  = [new("ji", 4, '\0', false), new("pi", 4, '\0', false), new("you", 1, '\0', false)],
+            ["FPS"]  = [new("ai", 4, '\0', false), new("fu", 5, '\0', false), new("pi", 4, '\0', false), new("ai", 4, '\0', false), new("si", 5, '\0', false)],
+            ["MS"]   = [new("hao", 2, '\0', false), new("miao", 3, '\0', false)],
+            ["UI"]   = [new("you", 1, '\0', false), new("ai", 4, '\0', false)],
+            ["API"]  = [new("ei", 1, '\0', false), new("pi", 4, '\0', false), new("ai", 4, '\0', false)],
+            ["URL"]  = [new("you", 1, '\0', false), new("a", 4, '\0', false), new("er", 5, '\0', false), new("ai", 4, '\0', false), new("er", 5, '\0', false)],
+            ["HTTP"] = [new("ei", 1, '\0', false), new("chi", 5, '\0', false), new("ti", 4, '\0', false), new("ti", 4, '\0', false), new("pi", 4, '\0', false)],
+            ["HTTPS"] =
+            [
+                new("ei", 1, '\0', false), new("chi", 5, '\0', false), new("ti", 4, '\0', false), new("ti", 4, '\0', false), new("pi", 4, '\0', false),
+                new("ai", 4, '\0', false), new("si", 5, '\0', false)
+            ],
+            ["JSON"] = [new("zhei", 4, '\0', false), new("sen", 1, '\0', false)],
+            ["XML"] =
+            [
+                new("ai", 4, '\0', false), new("ke", 5, '\0', false), new("ai", 4, '\0', false), new("mu", 5, '\0', false), new("ai", 4, '\0', false),
+                new("er", 5, '\0', false)
+            ],
+            ["MP3"] = [new("ai", 4, '\0', false), new("mu", 5, '\0', false), new("pi", 4, '\0', false), new("san", 1, '\0', false)],
+            ["WAV"] = [new("da", 4, '\0', false), new("bu", 5, '\0', false), new("ei", 1, '\0', false), new("wei", 4, '\0', false)],
+            ["PCM"] = [new("pi", 4, '\0', false), new("xi", 1, '\0', false), new("ai", 4, '\0', false), new("mu", 5, '\0', false)],
+            ["VIP"] = [new("wei", 4, '\0', false), new("ai", 4, '\0', false), new("pi", 4, '\0', false)],
+            ["APP"] = [new("ei", 1, '\0', false), new("pi", 4, '\0', false), new("pi", 4, '\0', false)],
+            ["PC"]  = [new("pi", 4, '\0', false), new("xi", 1, '\0', false)],
+            ["ID"]  = [new("ai", 4, '\0', false), new("di", 4, '\0', false)],
+            ["IP"]  = [new("ai", 4, '\0', false), new("pi", 4, '\0', false)],
+            ["TV"]  = [new("ti", 4, '\0', false), new("wei", 4, '\0', false)],
+            ["BGM"] = [new("bi", 4, '\0', false), new("ji", 4, '\0', false), new("ai", 4, '\0', false), new("mu", 5, '\0', false)],
+            ["PDF"] = [new("pi", 4, '\0', false), new("di", 4, '\0', false), new("ai", 4, '\0', false), new("fu", 5, '\0', false)],
+            ["ZIP"] = [new("zei", 4, '\0', false), new("ai", 4, '\0', false), new("pi", 4, '\0', false)]
         }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
     #endregion

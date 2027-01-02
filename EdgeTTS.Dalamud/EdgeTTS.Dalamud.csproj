@@ -8,6 +8,7 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <PackageReference Include="NAudio" Version="2.2.1"/>
         <ProjectReference Include="..\EdgeTTS\EdgeTTS.csproj"/>
         <ProjectReference Include="..\LvdouTTS\LvdouTTS.csproj"/>
         <None Include="Assets\Langs\*.json" CopyToOutputDirectory="Always"/>

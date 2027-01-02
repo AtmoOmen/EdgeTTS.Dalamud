@@ -2,7 +2,7 @@ namespace LvdouTTS;
 
 public sealed class LvdouVoicePreset
 {
-    public string Id { get; init; } = DEFAULT_ID;
+    public string ID { get; init; } = DEFAULT_ID;
 
     public float PitchSemitones { get; init; }
 
@@ -31,7 +31,7 @@ public sealed class LvdouVoicePreset
         {
             foreach (var preset in Presets)
             {
-                if (string.Equals(preset.Id, id, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(preset.ID, id, StringComparison.OrdinalIgnoreCase))
                     return preset;
             }
         }
@@ -47,42 +47,42 @@ public sealed class LvdouVoicePreset
     [
         new()
         {
-            Id = "lvdou"
+            ID = "lvdou"
         },
         new()
         {
-            Id             = "uncle",
+            ID             = "uncle",
             PitchSemitones = -10f,
             TractScale     = 0.84f
         },
         new()
         {
-            Id             = "child",
+            ID             = "child",
             PitchSemitones = 6.5f,
             TractScale     = 1.2f
         },
         new()
         {
-            Id             = "elf",
+            ID             = "elf",
             PitchSemitones = 12f,
             TractScale     = 1.38f,
             SpeedScale     = 1.2f
         },
         new()
         {
-            Id         = "robot",
+            ID         = "robot",
             PitchRange = 0f
         },
         new()
         {
-            Id             = "drama",
+            ID             = "drama",
             PitchSemitones = 1f,
             PitchRange     = 2f,
             SpeedScale     = 0.95f
         },
         new()
         {
-            Id             = "cold",
+            ID             = "cold",
             PitchSemitones = 2f,
             ShakeSemitones = 1.6f,
             AirGain        = 1.6f,
@@ -90,12 +90,12 @@ public sealed class LvdouVoicePreset
         },
         new()
         {
-            Id         = "crowd",
+            ID         = "crowd",
             CrowdCount = 12
         },
         new()
         {
-            Id          = "phone",
+            ID          = "phone",
             PlaceEffect = LvdouPlaceEffect.Phone
         }
     ];

@@ -15,7 +15,8 @@
         "contentHash": "fcFN01tDTIQqDuTwr1jUQK/geofiwjG5DycJQOnC72i1SsLAk1ELe+apBOuZ11UMQG8YKFZG1FgvjZPbqHyatg=="
       },
       "NAudio": {
-        "type": "Transitive",
+        "type": "Direct",
+        "requested": "[2.2.1, )",
         "resolved": "2.2.1",
         "contentHash": "c0DzwiyyklM0TP39Y7RObwO3QkWecgM6H60ikiEnsV/aEAJPbj5MFCLaD8BSfKuZe0HGuh9GRGWWlJmSxDc9MA==",
         "dependencies": {
@@ -83,15 +84,11 @@
         "contentHash": "QG51dprs+F9FWNoqCAgyBC/IV+sLFv7sNgQvAu7kbLp4IClnPdHTiX/K+4xo+Ippv6szabixTEBfFkvKSLs5Mw=="
       },
       "edgetts": {
-        "type": "Project",
-        "dependencies": {
-          "NAudio": "[2.2.1, )"
-        }
+        "type": "Project"
       },
       "lvdoutts": {
         "type": "Project",
         "dependencies": {
-          "NAudio": "[2.2.1, )",
           "System.Numerics.Tensors": "[10.0.16, )",
           "ToolGood.Words.Pinyin": "[3.1.0.4, )"
         }

@@ -166,7 +166,7 @@ public sealed class LvdouModel
         var phase = ReadTensor(ref decoder, 1, 16, 8);
         var nMod  = ReadTensor(ref decoder, 1, 2,  8);
 
-        var (fftCos, fftSin, fftRev)    = BuildFftTables();
+        var fftTable = BuildFFTTables();
         var (interpIdxH, interpWeightH) = BuildMelInterpTable(kh);
         var (interpIdxN, interpWeightN) = BuildMelInterpTable(kn);
         var (globalPhase, phaseBasis)   = BuildPhaseTables(phase, kp);
@@ -202,9 +202,9 @@ public sealed class LvdouModel
             Phase         = phase,
             NMod          = nMod,
             Blocks        = blocks,
-            FftCos        = fftCos,
-            FftSin        = fftSin,
-            FftRev        = fftRev,
+            FftCos        = fftTable.Cos,
+            FftSin        = fftTable.Sin,
+            FftRev        = fftTable.Rev,
             InterpIdxH    = interpIdxH,
             InterpWeightH = interpWeightH,
             InterpIdxN    = interpIdxN,
@@ -251,7 +251,7 @@ public sealed class LvdouModel
         return weights;
     }
 
-    private static (float[] Cos, float[] Sin, ushort[] Rev) BuildFftTables()
+    private static FFTTable BuildFFTTables()
     {
         const int HALF = FFT_SIZE / 2;
         var       cos  = new float[HALF];
@@ -275,8 +275,15 @@ public sealed class LvdouModel
             rev[i] = (ushort)r;
         }
 
-        return (cos, sin, rev);
+        return new FFTTable(cos, sin, rev);
     }
+
+    private readonly record struct FFTTable
+    (
+        float[]  Cos,
+        float[]  Sin,
+        ushort[] Rev
+    );
 
     private static (int[] Indices, float[] Weights) BuildMelInterpTable
     (

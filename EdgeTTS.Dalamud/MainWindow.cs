@@ -3,7 +3,10 @@ using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
 using Dalamud.Interface.Windowing;
+using EdgeTTS.Dalamud.Audio;
+using EdgeTTS.Dalamud.Text;
 using EdgeTTS.Dalamud.ViewModels;
+using LvdouTTS;
 
 namespace EdgeTTS.Dalamud;
 
@@ -15,15 +18,15 @@ internal sealed class MainWindow : Window
 
     public MainWindow() : base(Lang.Get("Window.Title"))
     {
-        var settings = Plugin.Config.Settings;
-        var engine   = Plugin.Engine;
-        var save     = Plugin.Save;
+        var speech = Plugin.Speech;
+        var config = Plugin.Config;
+        var save   = Plugin.Save;
 
-        voiceVM     = new(engine, settings, save);
-        dashboardVM = new(engine, settings, save);
-        settingsVM  = new(engine, settings, save);
+        dashboardVM = new(speech, config, save);
+        voiceVM     = new(speech, config, save);
+        settingsVM  = new(speech, config, save, dashboardVM.InvalidatePreview);
 
-        Size          = new(800f, 650f);
+        Size          = new(820f, 700f);
         SizeCondition = ImGuiCond.FirstUseEver;
     }
 
@@ -58,14 +61,14 @@ internal sealed class MainWindow : Window
 
     private void DrawHeader()
     {
-        if (DashboardViewModel.IsLvdouEngine)
+        if (dashboardVM.IsLvdouEngine)
         {
-            var preset = DashboardViewModel.SelectedLvdouPreset;
+            var preset = dashboardVM.SelectedLvdouPreset;
 
             ImGui.TextUnformatted($"{Lang.Get("Window.CurrentVoice")}: ");
 
             ImGui.SameLine();
-            ImGui.TextColored(VoiceNameColor, Lang.Get($"Lvdou.Voice.{preset.Id}"));
+            ImGui.TextColored(VoiceNameColor, Lang.Get($"Lvdou.Voice.{preset.ID}"));
 
             ImGui.SameLine();
             ImGui.TextDisabled($"({Lang.Get("Window.LvdouBadge")})");
@@ -98,9 +101,9 @@ internal sealed class MainWindow : Window
 
     private void DrawDashboard()
     {
-        dashboardVM.SyncFromSettings();
+        dashboardVM.SyncFromConfig();
 
-        using var child = ImRaii.Child("DashboardChild", new(0f, 0f), false, ImGuiWindowFlags.NoScrollbar);
+        using var child = ImRaii.Child("DashboardChild", new(0f, 0f), false);
         if (!child)
             return;
 
@@ -108,16 +111,32 @@ internal sealed class MainWindow : Window
         ImGui.TextUnformatted(Lang.Get("Window.Engine"));
         ImGui.Separator();
 
-        var isEdge  = dashboardVM.EngineType == SynthesisEngineType.EdgeTTS;
-        var isLvdou = dashboardVM.EngineType == SynthesisEngineType.Lvdou;
-
-        if (ImGui.RadioButton(Lang.Get("Window.EngineEdgeTTS"), isEdge))
+        if (ImGui.RadioButton(Lang.Get("Window.EngineEdgeTTS"), dashboardVM.EngineType == SynthesisEngineType.EdgeTTS))
             dashboardVM.EngineType = SynthesisEngineType.EdgeTTS;
 
         ImGui.SameLine();
 
-        if (ImGui.RadioButton(Lang.Get("Window.EngineLvdou"), isLvdou))
+        if (ImGui.RadioButton(Lang.Get("Window.EngineLvdou"), dashboardVM.EngineType == SynthesisEngineType.Lvdou))
             dashboardVM.EngineType = SynthesisEngineType.Lvdou;
+
+        ImGui.Spacing();
+
+        // ── 播报模式 ──
+        ImGui.TextUnformatted(Lang.Get("Window.PlaybackMode"));
+        ImGui.Separator();
+
+        if (ImGui.RadioButton(Lang.Get("Window.PlaybackInterrupt"), dashboardVM.PlaybackMode == PlaybackMode.Interrupt))
+            dashboardVM.PlaybackMode = PlaybackMode.Interrupt;
+
+        ImGui.SameLine();
+
+        if (ImGui.RadioButton(Lang.Get("Window.PlaybackQueue"), dashboardVM.PlaybackMode == PlaybackMode.Queue))
+            dashboardVM.PlaybackMode = PlaybackMode.Queue;
+
+        ImGui.SameLine();
+
+        if (ImGui.RadioButton(Lang.Get("Window.PlaybackOverlay"), dashboardVM.PlaybackMode == PlaybackMode.Overlay))
+            dashboardVM.PlaybackMode = PlaybackMode.Overlay;
 
         ImGui.Spacing();
 
@@ -142,7 +161,7 @@ internal sealed class MainWindow : Window
                 "##EdgeTTSTestTextInput",
                 ref testText,
                 2048,
-                new Vector2(-1f, 100f) * ImGuiHelpers.GlobalScale
+                new Vector2(-1f, 96f) * ImGuiHelpers.GlobalScale
             ))
             dashboardVM.TestText = testText;
 
@@ -152,12 +171,64 @@ internal sealed class MainWindow : Window
         ImGui.SameLine();
 
         if (ImGui.Button(Lang.Get("Window.Stop"), new(ImGui.GetContentRegionAvail().X, 0f)))
-            DashboardViewModel.Stop();
+            dashboardVM.Stop();
+
+        ImGui.Spacing();
+        DrawPreview();
+    }
+
+    private void DrawPreview()
+    {
+        var preview = dashboardVM.GetPreview();
+
+        ImGui.TextUnformatted(Lang.Get("Window.Preview"));
+        ImGui.Separator();
+
+        var engineLabel = preview.EffectiveEngine == SynthesisEngineType.Lvdou ?
+                              Lang.Get("Window.EngineLvdou") :
+                              Lang.Get("Window.EngineEdgeTTS");
+
+        ImGui.TextDisabled($"{Lang.Get("Window.PreviewEngine")}: ");
+        ImGui.SameLine();
+        ImGui.TextUnformatted(engineLabel);
+
+        if (preview.UsedFallback)
+        {
+            ImGui.SameLine();
+            ImGui.TextColored(WarningColor, $"({Lang.Get("Window.PreviewFallback")})");
+        }
+
+        if (!string.IsNullOrEmpty(preview.PreprocessedText))
+        {
+            ImGui.TextDisabled($"{Lang.Get("Window.PreviewText")}:");
+            ImGui.TextWrapped(preview.PreprocessedText);
+        }
+
+        if (preview.PinyinSentences.Count > 0)
+        {
+            ImGui.TextDisabled($"{Lang.Get("Window.PreviewPinyin")}:");
+
+            using var box = ImRaii.Child("PreviewPinyinChild", new Vector2(-1f, 110f) * ImGuiHelpers.GlobalScale, true);
+
+            if (box)
+            {
+                foreach (var line in preview.PinyinSentences)
+                    ImGui.TextWrapped(line);
+            }
+        }
+
+        if (preview.Warnings.Count > 0)
+        {
+            ImGui.TextColored(WarningColor, $"{Lang.Get("Window.PreviewWarnings")}:");
+
+            foreach (var warning in preview.Warnings)
+                ImGui.TextColored(WarningColor, $"• {warning}");
+        }
     }
 
     private void DrawVoiceExplorer()
     {
-        if (VoiceExplorerViewModel.IsLvdouEngine)
+        if (voiceVM.IsLvdouEngine)
         {
             DrawLvdouVoices();
             return;
@@ -165,7 +236,6 @@ internal sealed class MainWindow : Window
 
         voiceVM.PollRefresh();
 
-        // 搜索栏
         var search      = voiceVM.SearchQuery;
         var buttonLabel = Lang.Get("Window.RefreshVoices");
         var buttonWidth = ImGui.CalcTextSize(buttonLabel).X + (ImGui.GetStyle().FramePadding.X * 2f);
@@ -189,7 +259,6 @@ internal sealed class MainWindow : Window
 
         ImGui.Spacing();
 
-        // 语音树
         using var child = ImRaii.Child("VoiceTreeChild", new(0f, 0f), true);
         if (!child)
             return;
@@ -236,27 +305,36 @@ internal sealed class MainWindow : Window
         if (!child)
             return;
 
-        // ── 音素替换 ──
+        // ── 发音规则 ──
         ImGui.TextUnformatted(Lang.Get("Window.PhonemeReplacements"));
         ImGui.Separator();
 
-        var replacements = settingsVM.Replacements;
+        var builtInEnabled = settingsVM.EnableBuiltInFF14Lexicon;
 
-        if (replacements.Count == 0)
+        if (ImGui.Checkbox(Lang.Get("Window.BuiltInFF14Lexicon"), ref builtInEnabled))
+            settingsVM.EnableBuiltInFF14Lexicon = builtInEnabled;
+
+        ImGui.Spacing();
+
+        var rules = settingsVM.CustomRules;
+
+        if (rules.Count == 0)
             ImGui.TextDisabled(Lang.Get("Window.NoReplacements"));
         else
         {
             using var table = ImRaii.Table
             (
                 "EdgeTTSPhonemeTable",
-                3,
+                5,
                 ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingFixedFit
             );
 
             if (table)
             {
+                ImGui.TableSetupColumn("##Enabled",                        ImGuiTableColumnFlags.WidthFixed,   34f * ImGuiHelpers.GlobalScale);
+                ImGui.TableSetupColumn(Lang.Get("Window.RuleKind"),        ImGuiTableColumnFlags.WidthFixed,   90f * ImGuiHelpers.GlobalScale);
                 ImGui.TableSetupColumn(Lang.Get("Window.OriginalText"),    ImGuiTableColumnFlags.WidthStretch, 0.4f);
-                ImGui.TableSetupColumn(Lang.Get("Window.ReplacementText"), ImGuiTableColumnFlags.WidthStretch, 0.4f);
+                ImGui.TableSetupColumn(Lang.Get("Window.ReplacementText"), ImGuiTableColumnFlags.WidthStretch, 0.45f);
                 ImGui.TableSetupColumn
                 (
                     "##Actions",
@@ -266,39 +344,105 @@ internal sealed class MainWindow : Window
 
                 ImGui.TableHeadersRow();
 
-                foreach (var pair in replacements.ToArray())
+                var removeIndex = -1;
+
+                for (var i = 0; i < rules.Count; i++)
                 {
+                    var rule = rules[i];
+                    ImGui.PushID(i);
+
                     ImGui.TableNextRow();
                     ImGui.TableNextColumn();
-                    ImGui.TextUnformatted(pair.Key);
+
+                    var enabled = rule.Enabled;
+
+                    if (ImGui.Checkbox("##RuleEnabled", ref enabled))
+                    {
+                        rule.Enabled = enabled;
+                        settingsVM.NotifyRuleChanged();
+                    }
+
                     ImGui.TableNextColumn();
-                    ImGui.TextUnformatted(pair.Value);
+                    DrawRuleKindCombo
+                    (
+                        "##RuleKind",
+                        rule.Kind,
+                        selected =>
+                        {
+                            rule.Kind = selected;
+                            settingsVM.NotifyRuleChanged();
+                        }
+                    );
+
+                    ImGui.TableNextColumn();
+                    var pattern = rule.Pattern;
+                    ImGui.SetNextItemWidth(-1f);
+
+                    if (ImGui.InputText("##RulePattern", ref pattern, 256))
+                        rule.Pattern = pattern;
+
+                    if (ImGui.IsItemDeactivatedAfterEdit())
+                        settingsVM.NotifyRuleChanged();
+
+                    ImGui.TableNextColumn();
+                    var replacement = rule.Replacement;
+                    ImGui.SetNextItemWidth(-1f);
+
+                    if (ImGui.InputText("##RuleReplacement", ref replacement, 256))
+                        rule.Replacement = replacement;
+
+                    if (ImGui.IsItemDeactivatedAfterEdit())
+                        settingsVM.NotifyRuleChanged();
+
                     ImGui.TableNextColumn();
 
-                    if (ImGui.Button($"{Lang.Get("Window.Remove")}###Remove_{pair.Key}"))
-                        settingsVM.RemoveReplacement(pair.Key);
+                    if (ImGui.Button(Lang.Get("Window.Remove")))
+                        removeIndex = i;
+
+                    ImGui.PopID();
                 }
+
+                if (removeIndex >= 0)
+                    settingsVM.RemoveReplacementAt(removeIndex);
             }
         }
 
         ImGui.Spacing();
 
-        // 添加表单
+        // 新增表单
         {
+            var kind  = settingsVM.ReplacementKind;
             var key   = settingsVM.ReplacementKey;
             var value = settingsVM.ReplacementValue;
 
+            ImGui.SetNextItemWidth(90f * ImGuiHelpers.GlobalScale);
+            DrawRuleKindCombo("##NewRuleKind", kind, selected => settingsVM.ReplacementKind = selected);
+
+            ImGui.SameLine();
+            ImGui.SetNextItemWidth(160f * ImGuiHelpers.GlobalScale);
             ImGui.InputTextWithHint("##ReplacementKeyInput", Lang.Get("Window.OriginalText"), ref key, 256);
             settingsVM.ReplacementKey = key;
 
             ImGui.SameLine();
-            ImGui.InputTextWithHint("##ReplacementValueInput", Lang.Get("Window.ReplacementText"), ref value, 256);
+            var valueHint = kind == ReplacementRuleKind.Pinyin ?
+                                Lang.Get("Window.PinyinHint") :
+                                Lang.Get("Window.ReplacementText");
+            var addLabel = Lang.Get("Window.AddReplacement");
+            var addWidth = ImGui.CalcTextSize(addLabel).X + (ImGui.GetStyle().FramePadding.X * 2f);
+            ImGui.SetNextItemWidth(MathF.Max(ImGui.GetContentRegionAvail().X - addWidth - ImGui.GetStyle().ItemSpacing.X, 140f * ImGuiHelpers.GlobalScale));
+            ImGui.InputTextWithHint("##ReplacementValueInput", valueHint, ref value, 256);
             settingsVM.ReplacementValue = value;
 
             ImGui.SameLine();
 
-            if (ImGui.Button(Lang.Get("Window.AddReplacement")))
-                settingsVM.AddReplacement();
+            using (ImRaii.Disabled(!settingsVM.CanAddReplacement))
+            {
+                if (ImGui.Button(addLabel))
+                    settingsVM.AddReplacement();
+            }
+
+            if (settingsVM.IsPinyinInputInvalid)
+                ImGui.TextColored(ErrorColor, Lang.Get("Window.PinyinInvalid"));
         }
 
         ImGui.NewLine();
@@ -308,24 +452,23 @@ internal sealed class MainWindow : Window
         ImGui.Separator();
 
         var currentDeviceName = settingsVM.GetDeviceDisplayName(settingsVM.SelectedDeviceID);
-
-        var refreshLabel = Lang.Get("Window.RefreshDevices");
-        var refreshWidth = ImGui.CalcTextSize(refreshLabel).X + (ImGui.GetStyle().FramePadding.X * 2f);
+        var refreshLabel      = Lang.Get("Window.RefreshDevices");
+        var refreshWidth      = ImGui.CalcTextSize(refreshLabel).X + (ImGui.GetStyle().FramePadding.X * 2f);
         ImGui.SetNextItemWidth(MathF.Max(ImGui.GetContentRegionAvail().X - refreshWidth - ImGui.GetStyle().ItemSpacing.X, 120f * ImGuiHelpers.GlobalScale));
 
         using (var combo = ImRaii.Combo("##AudioDeviceCombo", currentDeviceName))
         {
             if (combo)
             {
-                if (ImGui.Selectable(Lang.Get("Window.DefaultDevice"), settingsVM.SelectedDeviceID == -1))
-                    settingsVM.SelectDevice(-1);
+                if (ImGui.Selectable(Lang.Get("Window.DefaultDevice"), string.IsNullOrEmpty(settingsVM.SelectedDeviceID)))
+                    settingsVM.SelectDevice(string.Empty);
 
-                foreach (var (id, device) in settingsVM.Devices)
+                foreach (var device in settingsVM.Devices)
                 {
-                    var label = $"{id + 1}. {device.Name}";
+                    var selected = string.Equals(device.ID, settingsVM.SelectedDeviceID, StringComparison.OrdinalIgnoreCase);
 
-                    if (ImGui.Selectable(label, id == settingsVM.SelectedDeviceID))
-                        settingsVM.SelectDevice(id);
+                    if (ImGui.Selectable($"{device.Name}###Dev_{device.ID}", selected))
+                        settingsVM.SelectDevice(device.ID);
                 }
             }
         }
@@ -335,57 +478,117 @@ internal sealed class MainWindow : Window
         if (ImGui.Button($"{refreshLabel}###RefreshDevices"))
             settingsVM.RefreshDevices();
 
-        if (!DashboardViewModel.IsLvdouEngine)
+        ImGui.NewLine();
+
+        // ── 绿豆本地设置 ──
+        ImGui.TextUnformatted(Lang.Get("Window.EngineLvdou"));
+        ImGui.Separator();
+
+        var fallback = settingsVM.LvdouFallbackToEdgeTTS;
+
+        if (ImGui.Checkbox(Lang.Get("Window.LvdouFallback"), ref fallback))
+            settingsVM.LvdouFallbackToEdgeTTS = fallback;
+
+        if (ImGui.Button(Lang.Get("Window.ClearLvdouCache")))
+            settingsVM.ClearLvdouCache();
+
+        ImGui.NewLine();
+
+        // ── 网络与缓存（EdgeTTS） ──
+        ImGui.TextUnformatted(Lang.Get("Window.NetworkAndSynthesis"));
+        ImGui.Separator();
+
+        var timeout = settingsVM.SynthesisTimeoutSeconds;
+
+        if (ImGui.SliderInt($"{Lang.Get("Window.SynthesisTimeout")}###SynthesisTimeout", ref timeout, 1, 60, "%d秒"))
+            settingsVM.SynthesisTimeoutSeconds = timeout;
+
+        if (ImGui.IsItemDeactivatedAfterEdit())
+            settingsVM.Save();
+
+        var maxCache = settingsVM.MaxCacheSizeMB;
+
+        if (ImGui.SliderInt
+            (
+                $"{Lang.Get("Window.MaxCacheSize")}###MaxCacheSize",
+                ref maxCache,
+                0,
+                1024,
+                maxCache == 0 ?
+                    Lang.Get("Window.Unlimited") :
+                    "%d MB"
+            ))
+            settingsVM.MaxCacheSizeMB = maxCache;
+
+        if (ImGui.IsItemDeactivatedAfterEdit())
+            settingsVM.Save();
+
+        if (ImGui.Button(Lang.Get("Window.ClearEdgeCache")))
+            settingsVM.ClearEdgeCache();
+
+        if (settingsVM.CacheStatus is { Length: > 0 } cacheStatus)
         {
-            ImGui.NewLine();
-
-            ImGui.TextUnformatted(Lang.Get("Window.NetworkAndSynthesis"));
-            ImGui.Separator();
-
-            var timeout = SettingsViewModel.SynthesisTimeoutSeconds;
-
-            if (ImGui.SliderInt($"{Lang.Get("Window.SynthesisTimeout")}###SynthesisTimeout", ref timeout, 1, 60, "%d秒"))
-                SettingsViewModel.SynthesisTimeoutSeconds = timeout;
-
-            if (ImGui.IsItemDeactivatedAfterEdit())
-                settingsVM.Save();
-
-            var useProxy = settingsVM.UseProxy;
-
-            if (ImGui.Checkbox(Lang.Get("Window.UseProxy"), ref useProxy))
-                settingsVM.UseProxy = useProxy;
-
-            var proxyAddress = SettingsViewModel.ProxyAddress;
-
-            using (ImRaii.Disabled(!settingsVM.UseProxy))
-            {
-                if (ImGui.InputTextWithHint("##ProxyAddressInput", Lang.Get("Window.ProxyAddress"), ref proxyAddress, 256))
-                    SettingsViewModel.ProxyAddress = proxyAddress;
-            }
-
-            if (ImGui.IsItemDeactivatedAfterEdit())
-                settingsVM.Save();
-
-            if (!settingsVM.IsProxyAddressValid)
-                ImGui.TextColored(ErrorColor, Lang.Get("Window.ProxyInvalid"));
+            ImGui.SameLine();
+            ImGui.TextDisabled(cacheStatus);
         }
+
+        var useProxy = settingsVM.UseProxy;
+
+        if (ImGui.Checkbox(Lang.Get("Window.UseProxy"), ref useProxy))
+            settingsVM.UseProxy = useProxy;
+
+        var proxyAddress = settingsVM.ProxyAddress;
+
+        using (ImRaii.Disabled(!settingsVM.UseProxy))
+        {
+            if (ImGui.InputTextWithHint("##ProxyAddressInput", Lang.Get("Window.ProxyAddress"), ref proxyAddress, 256))
+                settingsVM.ProxyAddress = proxyAddress;
+        }
+
+        if (ImGui.IsItemDeactivatedAfterEdit())
+            settingsVM.Save();
+
+        if (!settingsVM.IsProxyAddressValid)
+            ImGui.TextColored(ErrorColor, Lang.Get("Window.ProxyInvalid"));
 
         ImGui.NewLine();
 
         ImGui.TextUnformatted(Lang.Get("Window.Language"));
         ImGui.Separator();
 
-        using (var langCombo = ImRaii.Combo("##LanguageCombo", Lang.AvailableLanguages.GetValueOrDefault(Plugin.Config.Language)))
+        using (var langCombo = ImRaii.Combo("##LanguageCombo", Lang.AvailableLanguages.GetValueOrDefault(settingsVM.SelectedLanguage)))
         {
             if (langCombo)
             {
                 foreach (var (lang, name) in Lang.AvailableLanguages)
                 {
-                    if (ImGui.Selectable(name, lang == Plugin.Config.Language))
+                    if (ImGui.Selectable(name, lang == settingsVM.SelectedLanguage))
                         settingsVM.SelectLanguage(lang);
                 }
             }
         }
+    }
+
+    private static void DrawRuleKindCombo
+    (
+        string                      id,
+        ReplacementRuleKind         current,
+        Action<ReplacementRuleKind> onSelected
+    )
+    {
+        var label = current == ReplacementRuleKind.Pinyin ?
+                        Lang.Get("Window.RuleKindPinyin") :
+                        Lang.Get("Window.RuleKindText");
+
+        using var combo = ImRaii.Combo(id, label);
+        if (!combo)
+            return;
+
+        if (ImGui.Selectable(Lang.Get("Window.RuleKindText"), current == ReplacementRuleKind.Text))
+            onSelected(ReplacementRuleKind.Text);
+
+        if (ImGui.Selectable(Lang.Get("Window.RuleKindPinyin"), current == ReplacementRuleKind.Pinyin))
+            onSelected(ReplacementRuleKind.Pinyin);
     }
 
     private void DrawLvdouVoices()
@@ -399,10 +602,10 @@ internal sealed class MainWindow : Window
 
         foreach (var preset in VoiceExplorerViewModel.LvdouPresets)
         {
-            var selected = VoiceExplorerViewModel.IsLvdouSelected(preset.Id);
-            var label    = Lang.Get($"Lvdou.Voice.{preset.Id}");
+            var selected = voiceVM.IsLvdouSelected(preset.ID);
+            var label    = Lang.Get($"Lvdou.Voice.{preset.ID}");
 
-            if (ImGui.Selectable($"{label}###Lvdou_{preset.Id}", selected))
+            if (ImGui.Selectable($"{label}###Lvdou_{preset.ID}", selected))
                 voiceVM.SelectLvdouVoice(preset);
 
             if (ImGui.IsItemHovered())
@@ -413,7 +616,7 @@ internal sealed class MainWindow : Window
                 if (preset.CrowdCount > 1)
                     summary += $" | Crowd: {preset.CrowdCount}";
 
-                if (preset.PlaceEffect != LvdouTTS.LvdouPlaceEffect.None)
+                if (preset.PlaceEffect != LvdouPlaceEffect.None)
                     summary += $" | FX: {preset.PlaceEffect}";
 
                 ImGui.SetTooltip($"{label}\n{summary}");
@@ -421,9 +624,6 @@ internal sealed class MainWindow : Window
         }
     }
 
-    /// <summary>
-    ///     渲染带默认值标记的滑块, 变更时自动持久化
-    /// </summary>
     private void DrawSliderWithDefault
     (
         string  label,
@@ -461,6 +661,7 @@ internal sealed class MainWindow : Window
     #region 常量
 
     private static readonly Vector4 VoiceNameColor = new(0.529f, 0.808f, 0.980f, 1f);
+    private static readonly Vector4 WarningColor   = new(0.957f, 0.761f, 0.275f, 1f);
     private static readonly Vector4 ErrorColor     = new(0.804f, 0.361f, 0.361f, 1f);
 
     #endregion

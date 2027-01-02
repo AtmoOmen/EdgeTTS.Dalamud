@@ -29,19 +29,23 @@ public sealed class LvdouSynthesizer
 
     public float[]? SynthesizeSentence
     (
-        string           pinyin,
-        LvdouVoicePreset preset,
-        int              userSpeed = 100,
-        int              userPitch = 100,
-        uint             seed      = DEFAULT_SEED
+        string            pinyin,
+        LvdouVoicePreset  preset,
+        int               userSpeed         = 100,
+        int               userPitch         = 100,
+        uint              seed              = DEFAULT_SEED,
+        Action<string>?   logHandler        = null,
+        CancellationToken cancellationToken = default
     )
     {
         if (string.IsNullOrWhiteSpace(pinyin))
             return null;
 
-        var userPitchSemitones = (Math.Clamp(userPitch, 1, 200) - 100) * 0.12f;
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var userPitchSemitones = (Math.Clamp(userPitch, 1, 200) - 100) * 0.06f;
         var baseSpeed          = MathF.Max(0.2f, preset.SpeedScale * Math.Clamp(userSpeed, 1, 200) / 100f);
-        var first              = RunPipeline(pinyin, baseSpeed, preset, userPitchSemitones, 0f, 1f, seed);
+        var first              = RunPipeline(pinyin, baseSpeed, preset, userPitchSemitones, 0f, 1f, seed, logHandler);
 
         if (first == null)
             return null;
@@ -55,9 +59,10 @@ public sealed class LvdouSynthesizer
 
             for (var k = 1; k < preset.CrowdCount; k++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var up    = (Hash01(k) * 2f) - 1f;
                 var speed = MathF.Max(0.2f, baseSpeed                                 * (1f + ((Hash01(k + 40) - 0.5f)     * 0.04f)));
-                var voice = RunPipeline(pinyin, speed, preset, userPitchSemitones, up * 7f, MathF.Pow(1.2f, up), (uint)((k * 7919) + 1));
+                var voice = RunPipeline(pinyin, speed, preset, userPitchSemitones, up * 7f, MathF.Pow(1.2f, up), (uint)((k * 7919) + 1), logHandler);
 
                 if (voice == null)
                     continue;
@@ -78,7 +83,7 @@ public sealed class LvdouSynthesizer
         return ApplyPlaceEffect(pcm, preset.PlaceEffect);
     }
 
-    internal static bool IsValidSyllable
+    public static bool IsValidSyllable
     (
         string tonelessPinyin
     )
@@ -103,10 +108,11 @@ public sealed class LvdouSynthesizer
         float            userPitchSemitones,
         float            extraSemitones,
         float            tractMul,
-        uint             seed
+        uint             seed,
+        Action<string>?  logHandler
     )
     {
-        var job = Plan(pinyin, speed);
+        var job = Plan(pinyin, speed, logHandler);
 
         if (job == null)
             return null;
@@ -118,8 +124,9 @@ public sealed class LvdouSynthesizer
 
     private Job? Plan
     (
-        string pinyin,
-        float  speed
+        string          pinyin,
+        float           speed,
+        Action<string>? logHandler
     )
     {
         var cap   = (pinyin.Length * 3) + 8;
@@ -127,7 +134,7 @@ public sealed class LvdouSynthesizer
         var tones = new int[cap];
         var brk   = new int[cap];
 
-        var length = ParsePinyin(pinyin, ids, tones, brk);
+        var length = ParsePinyin(pinyin, ids, tones, brk, logHandler);
 
         if (length == 0)
             return null;
@@ -305,45 +312,55 @@ public sealed class LvdouSynthesizer
         var frames = job.Frames;
         var bands  = model.Kh + model.Kn + model.Kp;
 
-        var y    = new float[frames * d];
-        var tmp  = new float[frames * d];
+        var pool = ArrayPool<float>.Shared;
+        var y    = pool.Rent(frames * d);
+        var tmp  = pool.Rent(frames * d);
+        var env  = pool.Rent(frames * bands);
         var hid  = new float[model.H];
-        var env  = new float[frames * bands];
         var outH = new float[frames * LvdouModel.HOP];
         var outN = new float[frames * LvdouModel.HOP];
 
-        for (var t = 0; t < frames; t++)
-            job.Pos[(t * 5) + 4] = job.Net[t] * 2f;
-
-        for (var t = 0; t < frames; t++)
+        try
         {
-            var xOff    = job.Ix[t] * d;
-            var posSpan = job.Pos.AsSpan(t * 5, 5);
-            var yOff    = t * d;
+            for (var t = 0; t < frames; t++)
+                job.Pos[(t * 5) + 4] = job.Net[t] * 2f;
 
-            for (var k = 0; k < d; k++)
-                y[yOff + k] = job.X[xOff + k] + TensorPrimitives.Dot(model.DPos.AsSpan(k * 5, 5), posSpan);
+            for (var t = 0; t < frames; t++)
+            {
+                var xOff    = job.Ix[t] * d;
+                var posSpan = job.Pos.AsSpan(t * 5, 5);
+                var yOff    = t * d;
+
+                for (var k = 0; k < d; k++)
+                    y[yOff + k] = job.X[xOff + k] + TensorPrimitives.Dot(model.DPos.AsSpan(k * 5, 5), posSpan);
+            }
+
+            for (var l = 0; l < model.Dec; l++)
+                RunBlock(model.Blocks[model.Enc + model.Pit + l], y, frames, d, model.H, model.Kd, 1 << (l % 3), tmp, hid);
+
+            for (var t = 0; t < frames; t++)
+            {
+                var ySpan  = y.AsSpan(t * d, d);
+                var envOff = t * bands;
+
+                for (var k = 0; k < bands; k++)
+                    env[envOff + k] = TensorPrimitives.Dot(model.Out.AsSpan(k * d, d), ySpan) + model.OutB[k];
+            }
+
+            Vocode(job.Lf0, env, frames, job.Tract, outH, outN, seed);
+
+            return new RenderOutput
+            {
+                H = outH,
+                N = outN
+            };
         }
-
-        for (var l = 0; l < model.Dec; l++)
-            RunBlock(model.Blocks[model.Enc + model.Pit + l], y, frames, d, model.H, model.Kd, 1 << (l % 3), tmp, hid);
-
-        for (var t = 0; t < frames; t++)
+        finally
         {
-            var ySpan  = y.AsSpan(t * d, d);
-            var envOff = t * bands;
-
-            for (var k = 0; k < bands; k++)
-                env[envOff + k] = TensorPrimitives.Dot(model.Out.AsSpan(k * d, d), ySpan) + model.OutB[k];
+            pool.Return(y);
+            pool.Return(tmp);
+            pool.Return(env);
         }
-
-        Vocode(job.Lf0, env, frames, job.Tract, outH, outN, seed);
-
-        return new RenderOutput
-        {
-            H = outH,
-            N = outN
-        };
     }
 
     private void Vocode
@@ -963,10 +980,11 @@ public sealed class LvdouSynthesizer
 
     private static int ParsePinyin
     (
-        string text,
-        int[]  ids,
-        int[]  tones,
-        int[]  brk
+        string          text,
+        int[]           ids,
+        int[]           tones,
+        int[]           brk,
+        Action<string>? logHandler
     )
     {
         var        n     = 0;
@@ -1053,7 +1071,10 @@ public sealed class LvdouSynthesizer
             var syl = new string(buf[..k]);
 
             if (!SplitSyllable(syl, out var ini, out var fin))
+            {
+                logHandler?.Invoke($"跳过无法切分的音节: {syl}");
                 continue;
+            }
 
             endP  = 0;
             start = n;

@@ -13,7 +13,6 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <PackageReference Include="NAudio" Version="2.2.1"/>
         <PackageReference Include="System.Numerics.Tensors" Version="10.0.16"/>
         <PackageReference Include="ToolGood.Words.Pinyin" Version="3.1.0.4"/>
     </ItemGroup>
@@ -21,6 +20,9 @@
     <ItemGroup>
         <EmbeddedResource Include="Assets\lvdou-89kb.lvd">
             <LogicalName>LvdouTTS.lvdou-89kb.lvd</LogicalName>
+        </EmbeddedResource>
+        <EmbeddedResource Include="Assets\lvdou-g2p.zg2u">
+            <LogicalName>LvdouTTS.lvdou-g2p.zg2u</LogicalName>
         </EmbeddedResource>
         <None Include="MODEL_LICENSE.md" CopyToOutputDirectory="PreserveNewest"/>
     </ItemGroup>

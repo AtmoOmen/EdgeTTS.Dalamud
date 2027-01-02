@@ -1,4 +1,3 @@
-using System.Net;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -7,9 +6,8 @@ using Dalamud.Game;
 using Dalamud.Interface.Windowing;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
-using EdgeTTS.Models;
+using EdgeTTS.Dalamud.Speech;
 using Lumina.Data;
-using LvdouTTS;
 
 namespace EdgeTTS.Dalamud;
 
@@ -33,9 +31,7 @@ public sealed class Plugin
 
     internal static PluginConfig Config { get; private set; } = null!;
 
-    internal static EdgeTTSEngine Engine { get; private set; } = null!;
-
-    internal static LvdouTTSEngine LvdouEngine { get; private set; } = null!;
+    internal static SpeechService Speech { get; private set; } = null!;
 
     public async Task LoadAsync
     (
@@ -52,18 +48,16 @@ public sealed class Plugin
         Config = await LoadConfigAsync(cancellationToken).ConfigureAwait(false);
         Lang.LoadLanguage(Config.Language);
 
-        Engine = new
+        Speech = new SpeechService
         (
             Path.Combine(pluginInterface.GetPluginConfigDirectory(), "Cache"),
             assemblyDir,
-            str => pluginLog.Debug(str)
+            Config,
+            pluginLog
         );
-        ApplyEngineOptions();
-
-        LvdouEngine = new(str => pluginLog.Debug(str));
 
         if (Config.EngineType == SynthesisEngineType.Lvdou)
-            _ = Task.Run(() => LvdouEngine.WarmUp(), cancellationToken);
+            Speech.WarmUpLvdouInBackground(cancellationToken);
 
         Save();
 
@@ -91,8 +85,7 @@ public sealed class Plugin
         windowSystem.RemoveAllWindows();
         mainWindow = null;
 
-        Engine.Dispose();
-        LvdouEngine.Dispose();
+        Speech.Dispose();
 
         ActivePluginInterface = null;
         ActivePluginLog       = null;
@@ -127,6 +120,73 @@ public sealed class Plugin
             }
         }
     }
+
+    internal static void Stop() =>
+        Speech.Stop();
+
+    internal static void Speak
+    (
+        string text
+    ) =>
+        Speech.Speak(text);
+
+    internal static void Speak
+    (
+        string text,
+        int?   speed,
+        int?   pitch,
+        int?   volume
+    ) =>
+        Speech.Speak(text, speed, pitch, volume);
+
+    internal static Task SpeakAsync
+    (
+        string            text,
+        CancellationToken cancellationToken
+    ) =>
+        Speech.SpeakAsync(text, null, null, null, cancellationToken);
+
+    internal static Task SpeakAsync
+    (
+        string            text,
+        int?              speed,
+        int?              pitch,
+        int?              volume,
+        CancellationToken cancellationToken
+    ) =>
+        Speech.SpeakAsync(text, speed, pitch, volume, cancellationToken);
+
+    internal static void Synthesize
+    (
+        string text
+    ) =>
+        Speech.Synthesize(text);
+
+    internal static void Synthesize
+    (
+        string text,
+        int?   speed,
+        int?   pitch,
+        int?   volume
+    ) =>
+        Speech.Synthesize(text, speed, pitch, volume);
+
+    internal static Task SynthesizeAsync
+    (
+        string            text,
+        CancellationToken cancellationToken
+    ) =>
+        Speech.SynthesizeAsync(text, null, null, null, cancellationToken);
+
+    internal static Task SynthesizeAsync
+    (
+        string            text,
+        int?              speed,
+        int?              pitch,
+        int?              volume,
+        CancellationToken cancellationToken
+    ) =>
+        Speech.SynthesizeAsync(text, speed, pitch, volume, cancellationToken);
 
     private async Task<PluginConfig> LoadConfigAsync
     (
@@ -168,186 +228,6 @@ public sealed class Plugin
             ClientLanguage.French   => Language.French,
             _                       => Language.ChineseSimplified
         };
-
-    internal static void ApplyEngineOptions()
-    {
-        Engine.SynthesisTimeout = TimeSpan.FromSeconds(Math.Clamp(Config.SynthesisTimeoutSeconds, 1, 120));
-        Engine.Proxy = Config.UseProxy && TryCreateProxy(Config.ProxyAddress, out var proxy) ?
-                           proxy :
-                           null;
-    }
-
-    internal static bool TryCreateProxy
-    (
-        string         address,
-        out IWebProxy? proxy
-    )
-    {
-        proxy = null;
-
-        if (!Uri.TryCreate(address.Trim(), UriKind.Absolute, out var uri))
-            return false;
-
-        if (!uri.Scheme.Equals("http",    StringComparison.OrdinalIgnoreCase) &&
-            !uri.Scheme.Equals("https",   StringComparison.OrdinalIgnoreCase) &&
-            !uri.Scheme.Equals("socks4",  StringComparison.OrdinalIgnoreCase) &&
-            !uri.Scheme.Equals("socks4a", StringComparison.OrdinalIgnoreCase) &&
-            !uri.Scheme.Equals("socks5",  StringComparison.OrdinalIgnoreCase))
-            return false;
-
-        if (string.IsNullOrWhiteSpace(uri.Host))
-            return false;
-
-        proxy = new WebProxy(uri);
-        return true;
-    }
-
-    internal static void Stop()
-    {
-        Engine.Stop();
-        LvdouEngine.Stop();
-    }
-
-    internal static void Speak
-    (
-        string text
-    ) =>
-        Speak(text, null, null, null);
-
-    internal static void Speak
-    (
-        string text,
-        int?   speed,
-        int?   pitch,
-        int?   volume
-    )
-    {
-        if (string.IsNullOrWhiteSpace(text))
-            return;
-
-        var settings = CreateEffectiveSettings(speed, pitch, volume);
-
-        if (Config.EngineType == SynthesisEngineType.Lvdou)
-        {
-            LvdouEngine.Speak
-            (
-                text,
-                Config.LvdouVoice,
-                settings.Speed,
-                settings.Pitch,
-                settings.Volume,
-                settings.DeviceID,
-                settings.PhonemeReplacements
-            );
-            return;
-        }
-
-        Engine.Speak(text, settings);
-    }
-
-    internal static Task SpeakAsync
-    (
-        string            text,
-        CancellationToken cancellationToken
-    ) =>
-        SpeakAsync(text, null, null, null, cancellationToken);
-
-    internal static async Task SpeakAsync
-    (
-        string            text,
-        int?              speed,
-        int?              pitch,
-        int?              volume,
-        CancellationToken cancellationToken
-    )
-    {
-        if (string.IsNullOrWhiteSpace(text))
-            return;
-
-        var settings = CreateEffectiveSettings(speed, pitch, volume);
-
-        if (Config.EngineType == SynthesisEngineType.Lvdou)
-        {
-            await LvdouEngine.SpeakAsync
-            (
-                text,
-                Config.LvdouVoice,
-                settings.Speed,
-                settings.Pitch,
-                settings.Volume,
-                settings.DeviceID,
-                settings.PhonemeReplacements,
-                cancellationToken
-            ).ConfigureAwait(false);
-            return;
-        }
-
-        await Engine.SpeakAsync(text, settings, cancellationToken).ConfigureAwait(false);
-    }
-
-    internal static void Synthesize
-    (
-        string text
-    ) =>
-        Synthesize(text, null, null, null);
-
-    internal static void Synthesize
-    (
-        string text,
-        int?   speed,
-        int?   pitch,
-        int?   volume
-    )
-    {
-        if (string.IsNullOrWhiteSpace(text))
-            return;
-
-        if (Config.EngineType == SynthesisEngineType.Lvdou)
-        {
-            _ = Task.Run(() => LvdouEngine.WarmUp());
-            return;
-        }
-
-        Engine.Synthesize(text, CreateEffectiveSettings(speed, pitch, volume));
-    }
-
-    internal static Task SynthesizeAsync
-    (
-        string            text,
-        CancellationToken cancellationToken
-    ) =>
-        SynthesizeAsync(text, null, null, null, cancellationToken);
-
-    internal static Task SynthesizeAsync
-    (
-        string            text,
-        int?              speed,
-        int?              pitch,
-        int?              volume,
-        CancellationToken cancellationToken
-    )
-    {
-        if (string.IsNullOrWhiteSpace(text))
-            return Task.CompletedTask;
-
-        return Config.EngineType == SynthesisEngineType.Lvdou ?
-                   Task.Run(() => LvdouEngine.WarmUp(), cancellationToken) :
-                   Engine.SynthesizeAsync(text, CreateEffectiveSettings(speed, pitch, volume), cancellationToken);
-    }
-
-    private static EdgeTTSSettings CreateEffectiveSettings
-    (
-        int? speed,
-        int? pitch,
-        int? volume
-    )
-    {
-        var settings = Config.Settings.Clone();
-        settings.Speed  = Math.Clamp(speed  ?? settings.Speed,  1, 200);
-        settings.Pitch  = Math.Clamp(pitch  ?? settings.Pitch,  1, 200);
-        settings.Volume = Math.Clamp(volume ?? settings.Volume, 0, 100);
-        return settings;
-    }
 
     private void OpenConfigUi() =>
         mainWindow?.IsOpen ^= true;

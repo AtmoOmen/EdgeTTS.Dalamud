@@ -1,16 +1,18 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 
 namespace LvdouTTS;
 
 public sealed class LvdouTTSEngine : IDisposable
 {
-    private readonly Action<string>?                            logHandler;
-    private readonly Lazy<LvdouSynthesizer>                     synthesizer;
-    private readonly ConcurrentDictionary<PcmAudioPlayer, byte> activePlayers = new();
+    private readonly Action<string>?                      logHandler;
+    private readonly Lazy<LvdouSynthesizer>               synthesizer;
+    private readonly Lock                                 cacheLock = new();
+    private readonly Dictionary<CacheKey, CacheEntryNode> cacheMap  = new();
+    private readonly LinkedList<CacheKey>                 cacheLRU  = new();
 
-    private CancellationTokenSource cancelSource = new();
-    private int                     isDisposed;
+    private long cachedBytes;
+    private int  isDisposed;
 
     public LvdouTTSEngine
     (
@@ -23,6 +25,8 @@ public sealed class LvdouTTSEngine : IDisposable
 
     public bool IsDisposed => Volatile.Read(ref isDisposed) != 0;
 
+    public long MaxCacheBytes { get; set; } = DEFAULT_MAX_CACHE_BYTES;
+
     public void WarmUp()
     {
         if (IsDisposed)
@@ -32,118 +36,99 @@ public sealed class LvdouTTSEngine : IDisposable
         _ = synthesizer.Value;
         LvdouTextFrontend.WarmUp();
         sw.Stop();
-        Log($"模型与拼音词典预热完成, 耗时: {sw.ElapsedMilliseconds}ms");
+        Log($"模型与混合 G2P 预热完成, 耗时: {sw.ElapsedMilliseconds}ms");
     }
 
-    public void Speak
+    public LvdouFrontendResult AnalyzeText
     (
         string                               text,
-        string?                              presetId            = null,
-        int                                  speed               = 100,
-        int                                  pitch               = 100,
-        int                                  volume              = 100,
-        int                                  deviceID            = -1,
-        IReadOnlyDictionary<string, string>? phonemeReplacements = null
+        IReadOnlyDictionary<string, string>? pinyinLexicon = null
     )
     {
         ThrowIfDisposed();
-        var token = GetStopToken();
-        _ = RunDetachedAsync(() => SpeakAsync(text, presetId, speed, pitch, volume, deviceID, phonemeReplacements, token));
+        return LvdouTextFrontend.Analyze(text, pinyinLexicon);
     }
 
-    public async Task SpeakAsync
+    public async IAsyncEnumerable<float[]> SynthesizeSentencesAsync
     (
-        string                               text,
-        string?                              presetId            = null,
-        int                                  speed               = 100,
-        int                                  pitch               = 100,
-        int                                  volume              = 100,
-        int                                  deviceID            = -1,
-        IReadOnlyDictionary<string, string>? phonemeReplacements = null,
-        CancellationToken                    cancellationToken   = default
+        string                                     text,
+        string?                                    presetID          = null,
+        int                                        speed             = 100,
+        int                                        pitch             = 100,
+        IReadOnlyDictionary<string, string>?       pinyinLexicon     = null,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default
     )
     {
         ThrowIfDisposed();
 
         if (string.IsNullOrWhiteSpace(text))
-            return;
+            yield break;
 
-        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(GetStopToken(), cancellationToken);
-        var       token     = linkedCts.Token;
+        var preset   = LvdouVoicePreset.GetOrDefault(presetID);
+        var synth    = await Task.Run(() => synthesizer.Value,                              cancellationToken).ConfigureAwait(false);
+        var analysis = await Task.Run(() => LvdouTextFrontend.Analyze(text, pinyinLexicon), cancellationToken).ConfigureAwait(false);
 
-        var replaced = ApplyReplacements(text, phonemeReplacements);
-        var preset   = LvdouVoicePreset.GetOrDefault(presetId);
-        var synth    = await Task.Run(() => synthesizer.Value,                                    token).ConfigureAwait(false);
-        var pinyins  = await Task.Run(() => LvdouTextFrontend.ConvertToSentencePinyins(replaced), token).ConfigureAwait(false);
+        foreach (var warning in analysis.Warnings)
+            Log($"前端提示: {warning}");
 
-        if (pinyins.Count == 0)
-            return;
+        if (analysis.Sentences.Count == 0)
+            yield break;
 
-        var player = new PcmAudioPlayer(deviceID);
-        activePlayers.TryAdd(player, 0);
-
-        var producerTask = Task.Run
-        (
-            () =>
-            {
-                try
-                {
-                    var sw = Stopwatch.StartNew();
-
-                    foreach (var pinyin in pinyins)
-                    {
-                        token.ThrowIfCancellationRequested();
-                        var pcm = synth.SynthesizeSentence(pinyin, preset, speed, pitch);
-
-                        if (pcm is { Length: > 0 })
-                            player.Enqueue(pcm);
-                    }
-
-                    sw.Stop();
-                    Log($"本地合成完成 ({pinyins.Count} 句), 耗时: {sw.ElapsedMilliseconds}ms");
-                }
-                catch (OperationCanceledException)
-                {
-                    // ignored
-                }
-                catch (Exception ex)
-                {
-                    Log($"本地合成异常: {ex.Message}");
-                }
-                finally
-                {
-                    player.CompleteInput();
-                }
-            },
-            token
-        );
-
-        try
+        foreach (var pinyin in analysis.Sentences)
         {
-            await player.PlayAsync(volume, token).ConfigureAwait(false);
-        }
-        finally
-        {
-            player.Stop();
-            activePlayers.TryRemove(player, out _);
+            cancellationToken.ThrowIfCancellationRequested();
+            var key = new CacheKey(pinyin, preset.ID, speed, pitch);
 
-            try
+            if (TryGetCached(key, out var cached))
             {
-                await producerTask.ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                // ignored
+                yield return cached;
+                continue;
             }
 
-            await player.DisposeAsync().ConfigureAwait(false);
+            var sw = Stopwatch.StartNew();
+            var pcm = await Task.Run
+                                (
+                                    () => synth.SynthesizeSentence(pinyin, preset, speed, pitch, logHandler: Log, cancellationToken: cancellationToken),
+                                    cancellationToken
+                                )
+                                .ConfigureAwait(false);
+            sw.Stop();
+
+            if (pcm is not { Length: > 0 })
+                continue;
+
+            SetCached(key, pcm);
+            Log($"本地句合成完成 ({sw.ElapsedMilliseconds}ms): {pinyin}");
+            yield return pcm;
         }
     }
 
-    public void Stop()
+    public async Task PreSynthesizeAsync
+    (
+        string                               text,
+        string?                              presetID          = null,
+        int                                  speed             = 100,
+        int                                  pitch             = 100,
+        IReadOnlyDictionary<string, string>? pinyinLexicon     = null,
+        CancellationToken                    cancellationToken = default
+    )
     {
         ThrowIfDisposed();
-        CancelActive();
+
+        await foreach (var _ in SynthesizeSentencesAsync(text, presetID, speed, pitch, pinyinLexicon, cancellationToken).ConfigureAwait(false))
+        {
+            // populate LRU cache
+        }
+    }
+
+    public void ClearCache()
+    {
+        lock (cacheLock)
+        {
+            cacheMap.Clear();
+            cacheLRU.Clear();
+            cachedBytes = 0;
+        }
     }
 
     public void Dispose()
@@ -151,79 +136,63 @@ public sealed class LvdouTTSEngine : IDisposable
         if (Interlocked.Exchange(ref isDisposed, 1) != 0)
             return;
 
-        CancelActive();
+        ClearCache();
     }
 
-    private void CancelActive()
-    {
-        foreach (var player in activePlayers.Keys)
-            player.Stop();
-
-        var previous = Interlocked.Exchange(ref cancelSource, new CancellationTokenSource());
-
-        try
-        {
-            previous.Cancel();
-        }
-        catch (ObjectDisposedException)
-        {
-            // ignored
-        }
-        finally
-        {
-            previous.Dispose();
-        }
-    }
-
-    private CancellationToken GetStopToken()
-    {
-        while (true)
-        {
-            var source = Volatile.Read(ref cancelSource);
-
-            try
-            {
-                return source.Token;
-            }
-            catch (ObjectDisposedException)
-            {
-                ObjectDisposedException.ThrowIf(IsDisposed, typeof(LvdouTTSEngine));
-            }
-        }
-    }
-
-    private async Task RunDetachedAsync
+    private bool TryGetCached
     (
-        Func<Task> operation
+        CacheKey    key,
+        out float[] pcm
     )
     {
-        try
+        lock (cacheLock)
         {
-            await operation().ConfigureAwait(false);
+            if (cacheMap.TryGetValue(key, out var entry))
+            {
+                cacheLRU.Remove(entry.Node);
+                cacheLRU.AddFirst(entry.Node);
+                pcm = entry.PCM;
+                return true;
+            }
         }
-        catch (OperationCanceledException)
-        {
-            Log("本地语音任务取消了");
-        }
-        catch (Exception ex)
-        {
-            Log($"本地语音任务异常: {ex.Message}");
-        }
+
+        pcm = [];
+        return false;
     }
 
-    private static string ApplyReplacements
+    private void SetCached
     (
-        string                               text,
-        IReadOnlyDictionary<string, string>? replacements
+        CacheKey key,
+        float[]  pcm
     )
     {
-        if (replacements == null || replacements.Count == 0)
-            return text;
+        var maxBytes  = MaxCacheBytes;
+        var itemBytes = (long)pcm.Length * sizeof(float);
 
-        foreach (var (word, replacement) in replacements)
-            text = text.Replace(word, replacement, StringComparison.Ordinal);
+        if (maxBytes <= 0 || itemBytes > maxBytes)
+            return;
 
-        return text;
+        lock (cacheLock)
+        {
+            if (cacheMap.TryGetValue(key, out var existing))
+            {
+                cachedBytes -= (long)existing.PCM.Length * sizeof(float);
+                cacheLRU.Remove(existing.Node);
+                cacheMap.Remove(key);
+            }
+
+            var node = cacheLRU.AddFirst(key);
+            cacheMap[key] =  new CacheEntryNode(node, pcm);
+            cachedBytes   += itemBytes;
+
+            while (cachedBytes > maxBytes && cacheLRU.Last is { } oldest)
+            {
+                cacheLRU.RemoveLast();
+
+                if (cacheMap.Remove(oldest.Value, out var removed))
+                    cachedBytes -= (long)removed.PCM.Length * sizeof(float);
+            }
+        }
     }
 
     private void Log
@@ -234,4 +203,26 @@ public sealed class LvdouTTSEngine : IDisposable
 
     private void ThrowIfDisposed() =>
         ObjectDisposedException.ThrowIf(IsDisposed, typeof(LvdouTTSEngine));
+
+    private readonly record struct CacheKey
+    (
+        string Pinyin,
+        string PresetID,
+        int    Speed,
+        int    Pitch
+    );
+
+    private readonly record struct CacheEntryNode
+    (
+        LinkedListNode<CacheKey> Node,
+        float[]                  PCM
+    );
+
+    #region 常量
+
+    public const int SAMPLE_RATE = LvdouModel.SAMPLE_RATE;
+
+    private const long DEFAULT_MAX_CACHE_BYTES = 32L * 1024 * 1024;
+
+    #endregion
 }
